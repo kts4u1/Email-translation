@@ -1,0 +1,5 @@
+# 실제 수신자·연락처가 들어가는 로컬 설정 (공개 저장소에 올리지 않음)
+config.local.js
+dist/
+node_modules/
+*.eml

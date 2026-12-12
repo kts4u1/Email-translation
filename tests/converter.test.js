@@ -1,0 +1,207 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../converter.js');
+const S = require('../samples.js');
+
+const SETTINGS = {
+  to: 'ups-team@example.com; Lastname, Firstname',
+  cc: '{engineerEmail}; scm-dl@example.com',
+  engineers: { '홍길동': { phone: '01000000000', email: 'Hong, Gildong' } },
+};
+
+function convertSample(extra) {
+  const parsed = C.parseEmail({ html: S.requestHtml, subject: S.subject });
+  const model = C.createRequest(parsed, SETTINGS);
+  Object.assign(model, { wo: '10000001', caseNo: '800000001' }, extra);
+  return { parsed, model, out: C.renderEmail(model, SETTINGS) };
+}
+
+test('Outlook HTML 표에서 모든 원본 항목을 인식한다', () => {
+  const { parsed } = convertSample();
+  assert.equal(parsed.source, 'html');
+  assert.deepEqual(parsed.fields, {
+    engineer: '홍길동',
+    hospital: '한빛대병원 Ingenia 3.0T CX',
+    equipment: '12345',
+    swVersion: 'R5.6.1.3',
+    callType: 'CM',
+    description: '32ch head coil problem',
+    diagnosis: '32ch side flat problem',
+    priority: '4-Intermittent Problem',
+    dispatch: '2026-12-18 12:00',
+    customerContact: '김고객 010-0000-0000',
+    customerEmail: 'customer@example.com',
+    quote: '',
+    dnType: 'NDAM',
+    dnLocation: '한빛대병원 7 동 1 층 MRI 실',
+    dnParts: 'FRU, DS HEAD 32 CH 3.0T – 453530335876 1 개',
+    orderParts: 'FRU, DS HEAD 32 CH 3.0T – 453530335876 1 개',
+    requests: '',
+  });
+  assert.deepEqual(parsed.subject, {
+    raw: S.subject, modality: 'MR', callType: 'CM', hospital: '한빛대병원', dnCount: 1, orderCount: 1,
+  });
+});
+
+test('DN Request 양식으로 변환한다 (제목·본문 첫 줄·표 9개 칸)', () => {
+  const { out } = convertSample();
+  assert.equal(out.subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(out.heading, 'MR 800000001');
+  assert.deepEqual(out.to, ['ups-team@example.com', 'Lastname, Firstname']);
+  assert.deepEqual(out.cc, ['Hong, Gildong', 'scm-dl@example.com']);
+  assert.deepEqual(out.rows, [
+    { type: 'DN', partNo: '453530335876', desc: 'FRU, DS HEAD 32 CH 3.0T', qty: '1', wo: 'WO-10000001', dnLevel: '명일 NDAM', location: '한빛대병원 7동 1층 MRI실', receiver: '홍길동', phone: '010-0000-0000' },
+    { type: 'Order', partNo: '453530335876', desc: 'FRU, DS HEAD 32 CH 3.0T', qty: '1', wo: 'WO-10000001', dnLevel: 'MR', location: '한빛대병원 7동 1층 MRI실 (입고시 요청)', receiver: '홍길동', phone: '010-0000-0000' },
+  ]);
+  assert.deepEqual(out.warnings, []);
+  assert.equal(out.text.split('\n')[1], 'Order/DN\tPart#\tPart Desc.\tQty\tWork order\tDN Level\t보내는곳\t받는사람\t연락처');
+  for (const title of ['Order/DN', 'Part#', 'Part Desc.', 'Qty', 'Work order', 'DN Level', '보내는곳', '받는사람', '연락처']) {
+    assert.ok(out.html.includes('>' + C.escapeHtml(title) + '</th>'), title);
+  }
+});
+
+test('고객 연락처를 받는사람 연락처로 쓰지 않는다', () => {
+  const parsed = C.parseEmail({ html: S.requestHtml });
+  const model = C.createRequest(parsed, {});
+  assert.equal(model.phone, '');
+  const out = C.renderEmail(Object.assign(model, { wo: '1234567' }), {});
+  assert.ok(!out.html.includes('010-0000-0000'));
+  assert.ok(out.warnings.some((w) => w.level === 'error' && w.msg.includes('연락처')));
+});
+
+test('원본에 없는 값(Work order, MR 번호, 수신자)은 경고로 알려준다', () => {
+  const { out } = convertSample({ wo: '', caseNo: '' });
+  const msgs = out.warnings.map((w) => w.level + ':' + w.msg).join('\n');
+  assert.match(msgs, /error:Work order/);
+  assert.match(msgs, /warn:MR 번호/);
+  const noTo = C.renderEmail(convertSample().model, {});
+  assert.ok(noTo.warnings.some((w) => w.msg.includes('받는 사람')));
+});
+
+test('복사한 텍스트(탭 구분 / 한 칸씩 줄바꿈 / 공백 구분)도 HTML 과 같은 결과', () => {
+  const ref = C.parseEmail({ html: S.requestHtml }).fields;
+  const rows = C.htmlToRows(S.requestHtml);
+  const variants = {
+    tab: rows.map((r) => r.join('\t')).join('\n'),
+    lines: C.htmlToText(S.requestHtml),
+    spaces: rows.map((r) => r.join(' ')).join('\n'),
+    crlf: rows.map((r) => r.join('\t')).join('\r\n'),
+  };
+  for (const [name, text] of Object.entries(variants)) {
+    assert.deepEqual(C.parseEmail({ text }).fields, ref, name);
+  }
+});
+
+test('레이아웃용 바깥 표가 있어도 안쪽 표만 읽는다', () => {
+  const html = '<table><tr><td>머리말</td><td>' +
+    '<table><tr><td>Engineer</td><td>홍길동</td></tr><tr><td>DN type</td><td>2H</td></tr></table>' +
+    '</td></tr></table>';
+  const p = C.parseEmail({ html });
+  assert.deepEqual(p.fields, { engineer: '홍길동', dnType: '2H' });
+});
+
+test('본문 텍스트 안의 제목 줄을 찾고, 비슷한 항목 라벨은 제목으로 오인하지 않는다', () => {
+  const text = 'RE: MR / CM / 한빛대병원 / DN 2개 / Part Order 1개\nMain / SN / Equip\t12345';
+  assert.equal(C.parseEmail({ text }).subject.dnCount, 2);
+  assert.equal(C.parseSubject('Main / SN / Equip / 1234'), null);
+  assert.equal(C.parseSubject('Main / SN / Equip'), null);
+});
+
+test('부품 칸 파싱: 여러 부품, 12NC 띄어쓰기, 수량 표기 변형', () => {
+  assert.deepEqual(C.parseParts('FRU, DS HEAD 32 CH 3.0T – 453530335876  1 개'), [
+    { partNo: '453530335876', desc: 'FRU, DS HEAD 32 CH 3.0T', qty: 1 },
+  ]);
+  assert.deepEqual(C.parseParts('FRU A – 4535 303 35876 x2\nFRU B - 453560000001 (3개)\n453599999999 FRU C coil 2 EA'), [
+    { partNo: '453530335876', desc: 'FRU A', qty: 2 },
+    { partNo: '453560000001', desc: 'FRU B', qty: 3 },
+    { partNo: '453599999999', desc: 'FRU C coil', qty: 2 },
+  ]);
+  assert.deepEqual(C.parseParts('FRU A – 453530335876 1개, FRU B – 453560000001 2개'), [
+    { partNo: '453530335876', desc: 'FRU A', qty: 1 },
+    { partNo: '453560000001', desc: 'FRU B', qty: 2 },
+  ]);
+  assert.deepEqual(C.parseParts('453530335876 32CH HEAD'), [{ partNo: '453530335876', desc: '32CH HEAD', qty: 1 }]);
+  assert.deepEqual(C.parseParts('HEAD COIL 2개'), [{ partNo: '', desc: 'HEAD COIL', qty: 2 }]);
+  for (const none of ['', '-', 'X', '없음', 'N/A']) assert.deepEqual(C.parseParts(none), [], none);
+});
+
+test('DN 부품만 있거나 Order 부품만 있는 요청', () => {
+  const html = S.requestHtml.replace(/(Order &#8211; Qty[\s\S]*?<td[^>]*><p[^>]*><b><span[^>]*>)[^<]*/, '$1X');
+  const p = C.parseEmail({ html });
+  const m = C.createRequest(p, SETTINGS);
+  assert.deepEqual(m.rows.map((r) => r.type), ['DN']);
+});
+
+test('값 정리 함수', () => {
+  assert.equal(C.normalizeLocation('한빛대병원 7 동 1 층 MRI 실'), '한빛대병원 7동 1층 MRI실');
+  assert.equal(C.normalizeLocation('본관 B1 층  CT 실 (입구)'), '본관 B1층 CT실 (입구)');
+  assert.equal(C.shortHospital('한빛대병원 Ingenia 3.0T CX'), '한빛대병원');
+  assert.equal(C.shortHospital('서울 한빛병원 Achieva 1.5T'), '서울 한빛병원');
+  assert.equal(C.normalizeWO('10000001'), 'WO-10000001');
+  assert.equal(C.normalizeWO(' wo10000001 '), 'WO-10000001');
+  assert.equal(C.normalizeWO('WO-10000001'), 'WO-10000001');
+  assert.deepEqual(C.splitNamePhone('홍길동 (010.1234.5678)'), { name: '홍길동', phone: '010-1234-5678' });
+  assert.equal(C.mapDnLevel('ndam', C.DEFAULT_SETTINGS.dnLevelMap), '명일 NDAM');
+  assert.equal(C.mapDnLevel('4H', C.DEFAULT_SETTINGS.dnLevelMap), '4H');
+});
+
+test('Engineer 칸에 휴대폰이 같이 적혀 있으면 그 번호를 쓴다', () => {
+  const html = S.requestHtml.replace('홍길동', '홍길동 010-9999-8888');
+  const m = C.createRequest(C.parseEmail({ html }), SETTINGS);
+  assert.equal(m.engineer, '홍길동');
+  assert.equal(m.phone, '010-9999-8888');
+});
+
+test('부품 공식 명칭(12NC 목록)이 있으면 Part Desc. 를 바꾼다', () => {
+  const m = C.createRequest(C.parseEmail({ html: S.requestHtml }), { partCatalog: { 453530335876: 'FRU, ds HEAD 32 CH 3.0T' } });
+  assert.deepEqual(m.rows.map((r) => r.desc), ['FRU, ds HEAD 32 CH 3.0T', 'FRU, ds HEAD 32 CH 3.0T']);
+});
+
+test('DN / Order 표 분리 옵션', () => {
+  const { model } = convertSample();
+  const out = C.renderEmail(model, Object.assign({}, SETTINGS, { splitTables: true }));
+  assert.equal((out.html.match(/<table/g) || []).length, 2);
+  assert.equal((C.renderEmail(model, SETTINGS).html.match(/<table/g) || []).length, 1);
+});
+
+test('값의 HTML 특수문자는 이스케이프한다', () => {
+  const { model } = convertSample();
+  model.rows[0].desc = '<script>alert(1)</script>';
+  const out = C.renderEmail(model, SETTINGS);
+  assert.ok(!out.html.includes('<script>'));
+  assert.ok(out.html.includes('&lt;script&gt;'));
+});
+
+test('.eml: 보내기 전 메일(X-Unsent), 한글 제목 인코딩, 본문 base64', () => {
+  const { out } = convertSample();
+  const eml = C.buildEml(out);
+  const [head, body] = eml.split('\r\n\r\n');
+  assert.match(head, /^X-Unsent: 1\r\n/);
+  assert.match(head, /\r\nTo: ups-team@example\.com,\r\n "Lastname, Firstname"\r\n/);
+  assert.match(head, /\r\nCc: "Hong, Gildong",\r\n scm-dl@example\.com\r\n/);
+  const subject = head.match(/Subject: ([\s\S]*?)\r\nMIME/)[1]
+    .split(/\r\n /)
+    .map((w) => Buffer.from(w.match(/=\?UTF-8\?B\?(.*)\?=/)[1], 'base64').toString('utf8'))
+    .join('');
+  assert.equal(subject, out.subject);
+  for (const line of head.split('\r\n')) assert.ok(line.length <= 78, line);
+  const html = Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8');
+  assert.ok(html.includes(out.html));
+  assert.equal(C.emlFileName(out), '[DN Request] WO-10000001 + 한빛대병원 + 800000001.eml');
+});
+
+test('mailto 링크: 받는 사람·참조·제목', () => {
+  const { out } = convertSample();
+  const url = C.buildMailto(out);
+  assert.ok(url.startsWith('mailto:ups-team@example.com%3BLastname%2C%20Firstname?cc='));
+  assert.equal(decodeURIComponent(url.split('subject=')[1]), out.subject);
+});
+
+test('설정 병합: 목록은 합치고 값은 덮어쓴다', () => {
+  const s = C.mergeSettings({ to: 'a@x.com', dnLevelMap: { '2H': '당일 2H' } }, { to: 'b@x.com' });
+  assert.equal(s.to, 'b@x.com');
+  assert.equal(s.dnLevelMap.NDAM, '명일 NDAM');
+  assert.equal(s.dnLevelMap['2H'], '당일 2H');
+  assert.equal(C.DEFAULT_SETTINGS.to, '', '기본값은 변하지 않아야 함');
+});

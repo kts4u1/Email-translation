@@ -7,6 +7,8 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "test:e2e": "node tests/e2e.browser.mjs && node tests/vba.browser.mjs",
+    "test:desktop": "dotnet build desktop/tests/DnRequest.Tests.csproj -c Release -v q -nologo && dotnet desktop/tests/bin/Release/net8.0/DnRequest.Tests.dll && node --test tests/desktop/*.test.js",
+    "build:desktop": "dotnet build desktop/DNRequestAuto.csproj -c Release -v q -nologo",
     "build": "node scripts/build.mjs"
   },
   "engines": {

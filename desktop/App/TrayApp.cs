@@ -1,0 +1,355 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+namespace DnRequest
+{
+    /// <summary>알림 영역 아이콘과 메뉴. 켜져 있는 동안 MailWatcher 로 받은 편지함을 확인한다</summary>
+    internal sealed class TrayApp : ApplicationContext, IUserInterface, IOutlookConnector
+    {
+        public const string Title = "DN Request 자동 변환";
+
+        private readonly NotifyIcon tray = new NotifyIcon();
+        private readonly ContextMenuStrip menu = new ContextMenuStrip();
+        private readonly ToolStripMenuItem statusItem = new ToolStripMenuItem();
+        private readonly ToolStripMenuItem pauseItem = new ToolStripMenuItem();
+        private readonly Timer timer = new Timer();
+        private readonly MailWatcher watcher;
+        private readonly string settingsPath;
+        private readonly string logPath;
+        private readonly DateTime startedAt = DateTime.Now;
+        private readonly Icon iconOn, iconOff, iconWarn;
+        private AppSettings current = new AppSettings();
+        private DateTime settingsTime = DateTime.MinValue;
+        private WatchState shownState = (WatchState)(-1);
+        private bool exiting;
+
+        public TrayApp()
+        {
+            string dir = PickFolder();
+            settingsPath = Path.Combine(dir, AppSettings.FileName);
+            logPath = Path.Combine(dir, "DNRequest.log");
+            bool created = false;
+            if (!File.Exists(settingsPath))
+            {
+                AppSettings.WriteText(settingsPath, AppSettings.DefaultText);
+                created = true;
+            }
+            ReloadSettings(true);
+
+            iconOn = MakeIcon(Color.FromArgb(0x20, 0x38, 0x64));
+            iconOff = MakeIcon(Color.FromArgb(0x80, 0x80, 0x80));
+            iconWarn = MakeIcon(Color.FromArgb(0xC5, 0x5A, 0x11));
+
+            statusItem.Enabled = false;
+            pauseItem.Click += (s, e) => TogglePause();
+            menu.Items.Add(statusItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(pauseItem);
+            menu.Items.Add("선택한 메일 변환", null, (s, e) => RunManual(() => watcher.ConvertSelected()));
+            menu.Items.Add("예시로 시험해 보기", null, (s, e) => RunManual(() => watcher.SelfTest()));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("설정 파일 열기", null, (s, e) => OpenFile(settingsPath));
+            menu.Items.Add("기록 보기", null, (s, e) => OpenFile(logPath));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("종료 (자동 변환 끄기)", null, (s, e) => Exit("종료"));
+            menu.Font = new Font("맑은 고딕", 9F);
+
+            tray.ContextMenuStrip = menu;
+            tray.Icon = iconWarn;
+            tray.Text = Title;
+            tray.Visible = true;
+            tray.DoubleClick += (s, e) => ShowStatusBalloon();
+
+            watcher = new MailWatcher(() => current, this, this, Log, () => DateTime.Now, SavePhone);
+            UpdateStatus(true);
+
+            timer.Tick += (s, e) => Tick();
+            timer.Interval = 1500; // 첫 확인은 바로
+            timer.Start();
+
+            Log("시작 (설정 파일: " + settingsPath + ")");
+            if (created)
+            {
+                tray.ShowBalloonTip(10000, Title, "설정 파일(DNRequest.ini)을 만들었습니다.\n받는 사람(To)과 엔지니어 목록을 입력하고 저장하세요.", ToolTipIcon.Info);
+                OpenFile(settingsPath);
+            }
+            else
+            {
+                tray.ShowBalloonTip(5000, Title, "자동 변환을 켰습니다. 지금부터 받는 요청 메일을 변환합니다.\n끄려면 이 아이콘을 오른쪽 클릭 → 종료.", ToolTipIcon.Info);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 주기적 확인
+        // ---------------------------------------------------------------------
+        private void Tick()
+        {
+            if (exiting) return;
+            // 입력 창이 떠 있는 동안 타이머가 다시 들어오지 않게 멈춰 둠
+            timer.Stop();
+            try
+            {
+                ReloadSettings(false);
+                if (StopTimeReached())
+                {
+                    Exit("설정한 종료 시각 " + current.StopAt.Value.ToString(@"hh\:mm"));
+                    return;
+                }
+                watcher.Poll();
+                UpdateStatus(false);
+            }
+            finally
+            {
+                if (!exiting)
+                {
+                    timer.Interval = Math.Max(3, current.PollSeconds) * 1000;
+                    timer.Start();
+                }
+            }
+        }
+
+        private bool StopTimeReached()
+        {
+            if (current.StopAt == null) return false;
+            DateTime stop = startedAt.Date + current.StopAt.Value;
+            if (stop <= startedAt) stop = stop.AddDays(1); // 종료 시각 이후에 켰으면 다음 날 그 시각
+            return DateTime.Now >= stop;
+        }
+
+        private void TogglePause()
+        {
+            if (watcher.Paused)
+            {
+                watcher.Resume();
+                tray.ShowBalloonTip(3000, Title, "자동 변환을 다시 켰습니다. 일시 중지 중에 온 메일은 변환하지 않습니다.\n(필요하면 메일을 선택하고 \"선택한 메일 변환\")", ToolTipIcon.Info);
+            }
+            else
+            {
+                watcher.Pause();
+                Log("자동 변환 일시 중지");
+            }
+            UpdateStatus(true);
+            if (!watcher.Paused) Tick();
+        }
+
+        private void RunManual(Action action)
+        {
+            if (exiting) return;
+            timer.Stop();
+            try
+            {
+                ReloadSettings(false);
+                action();
+                UpdateStatus(true);
+            }
+            finally
+            {
+                if (!exiting) timer.Start();
+            }
+        }
+
+        private void UpdateStatus(bool force)
+        {
+            var state = watcher.Paused ? WatchState.Paused : watcher.State;
+            if (!force && state == shownState) return;
+            shownState = state;
+            string text;
+            switch (state)
+            {
+                case WatchState.Running:
+                    text = "켜짐 - 받은 편지함 확인 중";
+                    tray.Icon = iconOn;
+                    break;
+                case WatchState.Paused:
+                    text = "일시 중지됨";
+                    tray.Icon = iconOff;
+                    break;
+                case WatchState.NoOutlook:
+                    text = "Outlook 실행을 기다리는 중";
+                    tray.Icon = iconWarn;
+                    break;
+                default:
+                    text = "Outlook 에 연결하지 못함 (다시 시도 중)";
+                    tray.Icon = iconWarn;
+                    break;
+            }
+            statusItem.Text = "상태: " + text;
+            pauseItem.Text = watcher.Paused ? "자동 변환 다시 시작" : "자동 변환 일시 중지";
+            string tip = "DN Request: " + text;
+            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        private void ShowStatusBalloon()
+        {
+            string msg = statusItem.Text + "\n이번 실행에서 띄운 초안: " + watcher.Converted + "건";
+            if (current.StopAt != null) msg += "\n종료 예정: " + current.StopAt.Value.ToString(@"hh\:mm");
+            tray.ShowBalloonTip(5000, Title, msg, ToolTipIcon.Info);
+        }
+
+        private void Exit(string reason)
+        {
+            if (exiting) return;
+            exiting = true;
+            timer.Stop();
+            Log("종료 (" + reason + ", 띄운 초안 " + watcher.Converted + "건)");
+            tray.Visible = false;
+            tray.Dispose();
+            ExitThread();
+        }
+
+        // ---------------------------------------------------------------------
+        // 설정 파일
+        // ---------------------------------------------------------------------
+        private static string PickFolder()
+        {
+            // 실행 파일 옆에 설정을 둔다. 쓸 수 없는 곳이면 %APPDATA%\DNRequestAuto
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (File.Exists(Path.Combine(exeDir, AppSettings.FileName))) return exeDir;
+            try
+            {
+                string probe = Path.Combine(exeDir, ".write-test");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return exeDir;
+            }
+            catch (Exception)
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DNRequestAuto");
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+        }
+
+        private void ReloadSettings(bool force)
+        {
+            try
+            {
+                var time = File.GetLastWriteTimeUtc(settingsPath);
+                if (!force && time == settingsTime) return;
+                settingsTime = time;
+                current = AppSettings.Parse(AppSettings.ReadText(settingsPath));
+                Log("설정을 읽음" + (current.Warnings.Count > 0 ? " - 확인 필요: " + string.Join(" / ", current.Warnings) : ""));
+                if (current.Warnings.Count > 0 && tray.Visible)
+                    tray.ShowBalloonTip(8000, Title, "설정 파일에 확인할 곳이 있습니다.\n" + current.Warnings[0], ToolTipIcon.Warning);
+            }
+            catch (Exception e)
+            {
+                Log("설정 파일을 읽지 못함: " + e.Message);
+            }
+        }
+
+        private void SavePhone(string name, string phone)
+        {
+            string text = AppSettings.ReadText(settingsPath);
+            AppSettings.WriteText(settingsPath, AppSettings.AddEngineerLine(text, name, phone, ""));
+            ReloadSettings(true);
+            Log("엔지니어 휴대폰 저장: " + name);
+        }
+
+        private void OpenFile(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) File.WriteAllText(path, "", new UTF8Encoding(true));
+                Process.Start("notepad.exe", "\"" + path + "\"");
+            }
+            catch (Exception e)
+            {
+                Info("파일을 열지 못했습니다: " + path + "\n\n" + e.Message);
+            }
+        }
+
+        private void Log(string message)
+        {
+            try
+            {
+                var info = new FileInfo(logPath);
+                if (info.Exists && info.Length > 512 * 1024)
+                {
+                    string old = logPath + ".old";
+                    if (File.Exists(old)) File.Delete(old);
+                    File.Move(logPath, old);
+                }
+                File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + "\r\n", new UTF8Encoding(true));
+            }
+            catch (Exception)
+            {
+                // 기록 실패는 무시
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // IOutlookConnector / IUserInterface
+        // ---------------------------------------------------------------------
+        public object GetApplication()
+        {
+            try
+            {
+                return Marshal.GetActiveObject("Outlook.Application");
+            }
+            catch (Exception)
+            {
+                return null; // Outlook 이 실행 중이 아님 (프로그램이 Outlook 을 직접 켜지는 않음)
+            }
+        }
+
+        public AskAnswer Ask(AskRequest request)
+        {
+            using (var form = new AskForm(request))
+            {
+                return form.ShowDialog() == DialogResult.OK ? form.Answer : null;
+            }
+        }
+
+        public void Info(string message)
+        {
+            using (var owner = new Form { TopMost = true, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000), Size = new Size(1, 1) })
+            {
+                owner.Show();
+                MessageBox.Show(owner, message, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 아이콘: 색 사각형에 "DN"
+        // ---------------------------------------------------------------------
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr handle);
+
+        private static Icon MakeIcon(Color color)
+        {
+            int size = Math.Max(16, SystemInformation.SmallIconSize.Width);
+            using (var bmp = new Bitmap(size, size))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                using (var brush = new SolidBrush(color))
+                using (var font = new Font("Arial", size * 0.42f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var path = new GraphicsPath())
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    int r = size / 4;
+                    path.AddArc(0, 0, r * 2, r * 2, 180, 90);
+                    path.AddArc(size - r * 2 - 1, 0, r * 2, r * 2, 270, 90);
+                    path.AddArc(size - r * 2 - 1, size - r * 2 - 1, r * 2, r * 2, 0, 90);
+                    path.AddArc(0, size - r * 2 - 1, r * 2, r * 2, 90, 90);
+                    path.CloseFigure();
+                    g.FillPath(brush, path);
+                    var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    g.DrawString("DN", font, Brushes.White, new RectangleF(0, 0, size, size + 1), fmt);
+                }
+                IntPtr handle = bmp.GetHicon();
+                var icon = (Icon)Icon.FromHandle(handle).Clone();
+                DestroyIcon(handle);
+                return icon;
+            }
+        }
+    }
+}

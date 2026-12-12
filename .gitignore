@@ -3,3 +3,11 @@ config.local.js
 dist/
 node_modules/
 *.eml
+# 실행 파일 빌드 결과와 실행 중 생기는 파일 (DNRequest.ini 에는 실제 수신자·연락처가 들어감)
+desktop/bin/
+desktop/obj/
+desktop/tests/bin/
+desktop/tests/obj/
+DNRequest.ini
+DNRequest.log
+DNRequest.log.old

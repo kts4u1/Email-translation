@@ -374,9 +374,9 @@ test('설치 확인(SelfTest): 받는 사람 없이 예시 초안을 띄우고, 
 
 test('공유 사서함 감시: 설정한 사서함의 받은 편지함 항목을 돌려준다', () => {
   assert.equal(macro().call('DNRequest_SharedInboxItems'), null, '설정이 없으면 Nothing');
-  const o = macro({ CFG_SHARED_MAILBOX: 'MR.Service' }, { sharedMailbox: 'MR.Service' });
+  const o = macro({ CFG_SHARED_MAILBOX: 'Team.Service' }, { sharedMailbox: 'Team.Service' });
   assert.equal(o.call('DNRequest_SharedInboxItems').kind, 'shared-inbox-items');
-  const wrong = macro({ CFG_SHARED_MAILBOX: '없는 사서함' }, { sharedMailbox: 'MR.Service' });
+  const wrong = macro({ CFG_SHARED_MAILBOX: '없는 사서함' }, { sharedMailbox: 'Team.Service' });
   assert.equal(wrong.call('DNRequest_SharedInboxItems'), null);
 });
 

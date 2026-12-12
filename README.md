@@ -1,11 +1,12 @@
 # DN Request 변환기
 
 엔지니어가 보내는 **파트 배송(DN)·파트 오더 요청 메일**을 UPS·SCM 팀에 보내는
-**`[DN Request]` 메일 양식**으로 바꿔 줍니다. 두 가지 방법이 있고 변환 규칙은 같습니다.
+**`[DN Request]` 메일 양식**으로 바꿔 줍니다. 세 가지 방법이 있고 변환 규칙은 같습니다.
 
 | | 방법 | 설명 |
 |---|---|---|
-| **Outlook 자동 변환** | Outlook 매크로 ([3장](#3-outlook-자동-변환-매크로)) | 요청 메일이 오면 바로 `[DN Request]` 새 메일 창을 띄웁니다. 보내기는 직접 누릅니다. |
+| **자동 변환 (추천)** | 실행 파일 `DNRequestAuto.exe` ([3장](#3-실행-파일로-자동-변환-dnrequestautoexe)) | **켜 둔 동안만** 요청 메일이 오면 `[DN Request]` 새 메일 창을 띄웁니다. 퇴근할 때 끕니다. 보내기는 직접 누릅니다. |
+| 자동 변환 (매크로) | Outlook 매크로 ([4장](#4-outlook-자동-변환-매크로)) | Outlook 안에 설치해 항상 동작합니다. 실행 파일을 쓸 수 없을 때. |
 | **브라우저 변환기** | `index.html` ([2장](#2-사용-방법-브라우저-변환기)) | 설치 없이 크롬·엣지에서 열어 메일 본문을 붙여 넣습니다. |
 
 - 메일 내용은 **PC 안에서만 처리**되고 외부로 전송되지 않습니다.
@@ -74,7 +75,88 @@
 
 ---
 
-## 3. Outlook 자동 변환 (매크로)
+## 3. 실행 파일로 자동 변환 (DNRequestAuto.exe)
+
+**실행해 둔 동안만** 받은 편지함을 확인해, 요청 메일이 오면 `[DN Request]` 새 메일 창을 **보내기 직전 상태로** 띄웁니다.
+받는 사람·참조·제목·표가 채워져 있고, **보내기는 직접 누릅니다** (자동으로 보내지 않음).
+퇴근할 때 끄면 그 뒤로는 아무것도 하지 않습니다.
+
+```
+DNRequestAuto.exe 실행 → (켜 둔 동안) 요청 메일 도착 → Work order·MR 번호 입력 창 → [DN Request] 새 메일 창 → 확인 후 직접 보내기
+                     → 퇴근: 알림 영역 아이콘 오른쪽 클릭 → 종료
+```
+
+- 필요: Windows 10/11 (기본으로 들어 있는 .NET Framework 4.8), Windows 용 **클래식 Outlook**. 설치·관리자 권한은 필요 없습니다.
+- 폴더에 `DNRequestAuto.exe` 와 설정 파일 `DNRequest.ini` 를 **같이** 둡니다. 설정 파일이 없으면 처음 실행할 때 만들고 메모장으로 엽니다.
+- 변환 결과는 브라우저 변환기와 같습니다 (테스트에서 두 결과를 글자 단위로 비교).
+
+### 사용
+
+1. 폴더를 원하는 곳(예: 문서)에 두고 **`DNRequestAuto.exe` 를 더블클릭**합니다. Outlook 은 먼저 켜도, 나중에 켜도 됩니다.
+2. 화면 오른쪽 아래 시계 옆(안 보이면 **^** 안쪽)에 **DN 아이콘**이 생기고 "자동 변환을 켰습니다" 알림이 뜹니다.
+   - 남색 = 켜짐 · 회색 = 일시 중지 · 주황 = Outlook 을 기다리는 중 / 연결 문제
+3. 켜 둔 동안 요청 메일이 오면 입력 창이 뜹니다. Work order·MR 번호를 넣고 **초안 만들기** → 새 메일 창을 확인하고 **보내기**.
+   (**건너뛰기**를 누르면 그 메일은 넘어갑니다.)
+4. **퇴근할 때: 아이콘 오른쪽 클릭 → 종료 (자동 변환 끄기)**.
+   매일 같은 시각에 자동으로 끄려면 설정 파일의 `[Program]` 에 `StopAt = 18:30` 처럼 적습니다.
+
+| 아이콘 오른쪽 클릭 메뉴 | 내용 |
+|---|---|
+| 자동 변환 일시 중지 / 다시 시작 | 잠시 끄기. 일시 중지 중에 온 메일은 다시 시작해도 변환하지 않습니다. |
+| 선택한 메일 변환 | Outlook 에서 선택하거나 열어 둔 메일을 지금 변환 (꺼져 있을 때 온 메일·회신 메일도 가능) |
+| 예시로 시험해 보기 | 가상의 예시로 `[테스트]` 초안을 띄우고, 실제 메일의 받는 사람·참조를 보여 줍니다 (보내지 말고 닫으세요). |
+| 설정 파일 열기 / 기록 보기 | `DNRequest.ini` / `DNRequest.log` 를 메모장으로 엽니다. |
+| 종료 (자동 변환 끄기) | 프로그램을 끕니다. |
+
+### 설정 (DNRequest.ini)
+
+메모장으로 고치고 저장하면 다음 메일부터 바로 적용됩니다 (프로그램을 다시 켤 필요 없음).
+
+| 구역 | 설정 | 내용 |
+|---|---|---|
+| `[Mail]` | `To`, `Cc` | 받는 사람·참조. `;` 로 구분, 메일 주소 또는 Outlook 주소록 표시 이름. `{engineerEmail}` = 요청한 엔지니어 |
+| | `Subject`, `Heading`, `Intro` | 제목·본문 첫 줄·인사말 양식 (`{wo}` `{caseNo}` `{hospital}` `{modality}` `{engineer}`) |
+| `[Engineers]` | `이름 = 휴대폰 \| 메일 또는 표시 이름` | 엔지니어 목록. 목록에 없는 엔지니어는 처음 한 번 휴대폰을 묻고 여기에 자동으로 추가합니다. |
+| `[DnLevel]` | `NDAM = 명일 NDAM` | 요청 메일의 DN type → DN Level 표기 |
+| `[PartCatalog]` | `12NC = 공식 명칭` | (선택) Part Desc. 를 공식 명칭으로 바꿈 |
+| `[Rules]` | `OrderDnLevel`, `OrderLocationSuffix`, `NormalizeLocation`, `SplitTables`, `DefaultModality` | Order 행 표기, 보내는곳 띄어쓰기 정리, 표 분리 |
+| `[Program]` | `StopAt` | 이 시각에 자동으로 종료 (예: `18:30`). 비워 두면 직접 끌 때까지 |
+| | `PollSeconds` | 받은 편지함 확인 간격 (초, 기본 10) |
+| | `AskNumbers` | Work order·MR 번호·휴대폰 입력 창을 띄울지 (`false`: 빈칸으로 표시만) |
+| | `SkipReplies`, `MaxAgeHours`, `MarkCategory` | 회신·전달 메일 제외, 오래된 메일 제외 (시간), 변환한 메일에 붙일 분류 |
+
+- 입력 창을 비워 두면 초안에 노란색 빈칸(`WO-________` 등)으로 남습니다. 제목·본문에 `WO-…` 번호가 있으면 입력 창에 미리 채웁니다.
+- 실행 파일 폴더에 쓸 수 없으면 설정·기록 파일은 `%APPDATA%\DNRequestAuto` 에 둡니다.
+
+### 동작 규칙
+
+- **켜 둔 동안 받은 메일만** 변환합니다. 켜기 전이나 일시 중지 중에 받은 메일은, Outlook 이 나중에 동기화해 보여 줘도 변환하지 않습니다.
+  그런 메일은 선택하고 **선택한 메일 변환**.
+- **자동 변환 대상**: 제목이 `MR / CM / 병원 / …` 형식이고 본문에 `DN 12NC` 또는 `Order – Qty` 가 있는 메일.
+- **제외**: `RE:`·`FW:`·`회신`·`전달` 메일, 이미 변환한 메일 (원본에 분류 **`DN 변환`** 이 붙음).
+- 프로그램은 Outlook 을 직접 켜지 않고, 켜져 있는 Outlook 에 연결합니다. Outlook 을 껐다 켜도 자동으로 다시 연결합니다.
+- **Outlook 매크로(4장)를 설치했다면** 둘 중 하나만 쓰세요. 둘 다 켜 두면 초안이 두 번 뜹니다.
+  매크로를 지우거나 `DNRequestConfig` 의 `CFG_AUTO_ENABLED` 를 `False` 로 바꿉니다.
+
+### 문제 해결
+
+| 증상 | 해결 |
+|---|---|
+| "Windows 의 PC 보호" 창 | 서명하지 않은 프로그램이라 처음에 뜰 수 있습니다. **추가 정보 → 실행**. 회사 정책으로 막혀 있으면 IT 담당자에게 문의 |
+| 압축을 푼 뒤 실행이 안 됨 | 받은 zip 파일을 **오른쪽 클릭 → 속성 → 차단 해제** 후 다시 압축 풀기 |
+| "프로그램이 Outlook 에 액세스하려고 합니다" 경고 | 백신 상태에 따라 Outlook 이 묻습니다. **허용**을 누르거나 IT 담당자에게 문의 |
+| 아이콘이 계속 주황색 | Outlook 이 꺼져 있거나, Outlook 을 **관리자 권한으로** 실행했거나, **새 Outlook** 을 쓰는 경우 (클래식 Outlook 필요) |
+| 초안이 안 뜸 | **기록 보기**로 `DNRequest.log` 확인. 제목 형식이 다르면 **선택한 메일 변환** |
+
+### 빌드
+
+```bash
+npm run build:desktop   # .NET SDK 8 → desktop/bin/Release/net48/DNRequestAuto.exe (Linux 에서도 빌드됨)
+```
+
+---
+
+## 4. Outlook 자동 변환 (매크로)
 
 요청 메일이 도착하면 Outlook 이 `[DN Request]` 새 메일 창을 **보내기 직전 상태로** 띄웁니다.
 받는 사람·참조·제목·표가 채워져 있고, **보내기는 직접 누릅니다** (자동으로 보내지 않음).
@@ -108,7 +190,7 @@
 | `CFG_TO` | 받는 사람. `;` 로 구분, 메일 주소 또는 주소록 표시 이름 | `"ups-team@example.com; Lastname, Firstname"` |
 | `CFG_CC` | 참조. `{engineerEmail}` = 요청한 엔지니어 | `"{engineerEmail}; scm-dl@example.com"` |
 | `CFG_ENGINEERS` | 엔지니어 목록 `이름\|휴대폰\|메일 또는 표시 이름` 을 `;` 로 연결 | `"홍길동\|010-0000-0000\|Hong, Gildong"` |
-| `CFG_SHARED_MAILBOX` | 요청 메일이 내 받은 편지함이 아니라 **공유 사서함**(팀 공용 계정)으로 오면 그 표시 이름 | `"MR.Service"` |
+| `CFG_SHARED_MAILBOX` | 요청 메일이 내 받은 편지함이 아니라 **공유 사서함**(팀 공용 계정)으로 오면 그 표시 이름 | `"Team.Service"` |
 | `CFG_ASK_NUMBERS` | Work order·MR 번호·휴대폰을 입력 창으로 물어볼지 (`False`: 빈칸으로 표시만) | `True` |
 | `CFG_AUTO_ENABLED` | `False` 면 자동 변환을 끄고 수동 변환만 | `True` |
 | 그 밖 | 제목·DN Level 표기·Order 행 문구·부품 공식 명칭·표 분리 | 브라우저 변환기 설정과 같음 |
@@ -135,7 +217,7 @@
 
 ---
 
-## 4. 설정 공유 · 팀 배포
+## 5. 설정 공유 · 팀 배포
 
 - 설정은 각 PC 브라우저에 저장됩니다. 설정 창의 **내보내기(.json) / 가져오기**로 동료와 공유할 수 있습니다.
 - 팀 공용 기본값을 넣은 **단일 HTML 파일**을 만들려면:
@@ -150,7 +232,7 @@
 
 ---
 
-## 5. 파일 구성
+## 6. 파일 구성
 
 | 파일 | 내용 |
 |---|---|
@@ -158,6 +240,9 @@
 | `converter.js` | 변환 로직 (브라우저·Node 공용, 의존성 없음) — 항목 인식 규칙 `SOURCE_FIELDS`, 기본 설정 `DEFAULT_SETTINGS` |
 | `samples.js` | 예시 데이터 (가상의 값, Outlook 복사 HTML 형태) |
 | `config.local.example.js` | 팀 공용 기본 설정 예시 |
+| `desktop/Core/` | 실행 파일의 변환 로직 (`converter.js` 를 C# 로 옮긴 것), 받은 편지함 확인(`MailWatcher`), 설정 파일(`AppSettings`) |
+| `desktop/App/` | 실행 파일의 화면 — 알림 영역 아이콘·메뉴, 입력 창 |
+| `desktop/tests/` | 테스트 전용: 가짜 Outlook 으로 `MailWatcher` 확인, `converter.js` 비교용 입출력 |
 | `outlook/DNRequestAuto.bas` | Outlook 매크로 원본 (UTF-8) — 요청 메일 판별·변환·새 메일 창 |
 | `outlook/DNRequestConfig.bas` | Outlook 매크로 설정 원본 (UTF-8) |
 | `outlook/ThisOutlookSession.txt` | Outlook 이벤트 연결 코드 |
@@ -165,18 +250,25 @@
 | `scripts/build.mjs` | 단일 HTML 파일, `outlook/import/` 생성 |
 | `tests/` | 단위 테스트(`node --test`), 브라우저 테스트(Playwright) |
 | `tests/vba/` | 테스트 전용: Outlook 없이 매크로를 실행하는 VBA 번역기와 가짜 Outlook |
+| `tests/desktop/` | 실행 파일 변환 결과 = `converter.js` 비교 테스트 |
+| `scripts/make-icon.py` | 실행 파일 아이콘(`desktop/App/app.ico`) 생성 |
 
 요청 양식의 항목 이름이 바뀌면 `converter.js` 의 `SOURCE_FIELDS` 정규식을, DN Level 표기·제목 양식 등은
 화면의 설정(또는 `DEFAULT_SETTINGS`)을 고치면 됩니다.
 
-## 6. 개발
+## 7. 개발
 
 ```bash
 npm test            # 단위 테스트 + Outlook 매크로 테스트 (Node 18 이상)
 npm run test:e2e    # 브라우저 테스트 (Playwright + Chromium 필요)
+npm run test:desktop  # 실행 파일 테스트 (.NET SDK 8 필요): 가짜 Outlook + converter.js 와 결과 비교
 npm run build       # dist/dn-request-converter.html, outlook/import/
 ```
 
 Outlook 매크로 테스트는 `tests/vba/vba.js` 가 VBA 코드를 JavaScript 로 옮겨 가짜 Outlook 위에서 실행합니다.
 VBA 에서 자주 틀리는 부분(Set 누락, Nothing 참조, 단락 평가 없는 And, 1부터 세는 문자열 위치,
 VBScript 정규식이 지원하지 않는 문법 등)은 오류로 잡지만, **실제 Outlook 에서의 확인을 대신하지는 않습니다.**
+
+실행 파일 테스트도 같습니다. `desktop/tests` 는 Outlook 개체와 같은 이름의 가짜 객체로 `MailWatcher` 를 실행하고,
+`tests/desktop/parity.test.js` 는 같은 입력(무작위 입력 포함)을 C# 과 `converter.js` 에 넣어 결과를 비교합니다.
+알림 영역 아이콘·입력 창과 실제 Outlook 연결은 Windows 에서 직접 확인해야 합니다.

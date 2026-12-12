@@ -1,0 +1,2 @@
+# Outlook 가져오기용 파일: CP949 + CRLF 를 그대로 보존 (git 이 줄바꿈·인코딩을 바꾸지 않도록)
+outlook/import/* -text -diff linguist-generated=true

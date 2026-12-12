@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DN Request 변환기</title>
+<style>
+  :root {
+    --navy: #203864; --navy-l: #DDEBF7; --green: #548235; --green-l: #E2EFDA;
+    --ink: #1d2433; --muted: #66708a; --line: #d9dee8; --bg: #f3f5f9; --card: #fff;
+    --err: #b42318; --err-l: #fef3f2; --warn: #9a6700; --warn-l: #fff8e1; --info: #1e5aa8; --info-l: #eef4fc;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+  header { background: var(--navy); color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header p { margin: 0; opacity: .8; font-size: 13px; }
+  header .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px 24px 40px; max-width: 1500px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .n { background: var(--green); color: #fff; border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  .card h3 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); }
+  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 3px; }
+  input[type=text], textarea, select { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; color: inherit; background: #fff; }
+  input[type=text]:focus, textarea:focus, select:focus { outline: 2px solid #9db7e0; border-color: #9db7e0; }
+  textarea { resize: vertical; }
+  #src { min-height: 220px; font-family: Consolas, "D2Coding", monospace; font-size: 12px; white-space: pre; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .row .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button:hover { background: #f0f3f8; }
+  button.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+  button.primary:hover { background: #2b4a82; }
+  button.ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
+  button.ghost:hover { background: rgba(255,255,255,.12); }
+  button.small { padding: 2px 8px; font-size: 12px; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eef0f4; color: var(--muted); }
+  .badge.ok { background: var(--green-l); color: var(--green); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .req::after { content: " *"; color: var(--err); }
+  .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  table.fields { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.fields th, table.fields td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+  table.fields th { color: var(--muted); font-weight: normal; }
+  table.fields td.v { white-space: pre-wrap; word-break: break-all; }
+  table.fields td.use { color: var(--green); }
+  table.fields td.unused { color: #a3a9b8; }
+  table.fields tr.missing td.v { color: var(--err); }
+  .notice { background: var(--info-l); border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 14px; color: #33415c; }
+  ul.missing { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }
+  ul.missing li { margin: 2px 0; }
+  .subject-info { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+  table.parts { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.parts th { font-size: 12px; color: #fff; padding: 5px; font-weight: 600; }
+  table.parts th.g { background: var(--green); } table.parts th.b { background: var(--navy); }
+  table.parts td { padding: 3px; border-bottom: 1px solid var(--line); }
+  table.parts input, table.parts select { padding: 4px 6px; }
+  .parts-wrap { overflow-x: auto; }
+  table.parts { min-width: 760px; }
+  .meta { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; margin-bottom: 12px; }
+  .meta .k { color: var(--muted); font-size: 12px; }
+  .meta .v { border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; background: #fafbfd; min-height: 32px; word-break: break-all; }
+  .meta .v.empty { color: #a3a9b8; }
+  #pvBody { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; background: #fff; }
+  ul.warnings { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+  ul.warnings li { padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+  ul.warnings li.error { background: var(--err-l); color: var(--err); }
+  ul.warnings li.warn { background: var(--warn-l); color: var(--warn); }
+  ul.warnings li.info { background: var(--info-l); color: var(--info); }
+  ul.warnings li.ok { background: var(--green-l); color: var(--green); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #1d2433; color: #fff; padding: 9px 16px; border-radius: 8px; opacity: 0; transition: .2s; pointer-events: none; font-size: 13px; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  dialog { border: none; border-radius: 12px; padding: 0; width: min(860px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  dialog::backdrop { background: rgba(20,28,45,.45); }
+  dialog .head { background: var(--navy); color: #fff; padding: 12px 18px; font-weight: 600; }
+  dialog .body { padding: 16px 18px; max-height: 70vh; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  dialog .body .full { grid-column: 1 / -1; }
+  dialog .foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; flex-wrap: wrap; }
+  dialog textarea { min-height: 70px; font-family: Consolas, "D2Coding", monospace; font-size: 12px; }
+  .check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink); }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; padding: 12px; } .grid2 { grid-template-columns: 1fr; } dialog .body { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DN Request 변환기</h1>
+    <p>엔지니어 파트 배송·오더 요청 메일 → UPS·SCM 팀 [DN Request] 메일</p>
+  </div>
+  <div class="spacer"></div>
+  <button class="ghost" id="btnSettings" type="button">⚙ 설정</button>
+</header>
+
+<main>
+  <!-- 1. 원본 -->
+  <section class="card">
+    <h2><span class="n">1</span>요청 메일 붙여넣기</h2>
+    <label for="srcSubject">원본 메일 제목 (선택 — 모달리티·병원명·개수 확인에 사용)</label>
+    <input type="text" id="srcSubject" placeholder="예: MR / CM / 병원명 / DN 1개 / Part Order 1개">
+    <div class="subject-info" id="subjectInfo"></div>
+    <label for="src" style="margin-top:8px">원본 메일 본문</label>
+    <textarea id="src" spellcheck="false" placeholder="Outlook 에서 요청 메일 본문을 Ctrl+A → Ctrl+C 한 뒤 여기에 Ctrl+V 하세요.&#10;(표 서식까지 함께 인식합니다)"></textarea>
+    <div class="row">
+      <span class="badge" id="srcMode">붙여넣기 대기 중</span>
+      <div class="spacer"></div>
+      <button type="button" id="btnSample">예시 불러오기</button>
+      <button type="button" id="btnClear">지우기</button>
+    </div>
+
+    <h3>인식 결과 · 데이터 호환 확인</h3>
+    <table class="fields">
+      <thead><tr><th style="width:30%">원본 항목</th><th>인식된 값</th><th style="width:34%">변환 결과에서 사용</th></tr></thead>
+      <tbody id="fieldsBody"></tbody>
+    </table>
+  </section>
+
+  <!-- 2. 확인·추가 입력 -->
+  <section class="card">
+    <h2><span class="n">2</span>확인 · 추가 입력</h2>
+    <div class="notice">
+      <b>원본 메일에 없는 값</b> — 아래 * 항목은 직접 입력하거나 [설정]에 한 번 저장해 두세요.
+      <ul class="missing" id="missingList"></ul>
+    </div>
+    <div class="grid2">
+      <div><label for="f_wo" class="req">Work order</label><input type="text" id="f_wo" data-k="wo" placeholder="WO-12345678 또는 숫자만"></div>
+      <div><label for="f_caseNo" class="req">MR 번호 (본문 첫 줄 · 제목 끝)</label><input type="text" id="f_caseNo" data-k="caseNo" placeholder="예: 800000001"></div>
+      <div><label for="f_hospital">병원명 (제목용)</label><input type="text" id="f_hospital" data-k="hospital"></div>
+      <div><label for="f_modality">모달리티</label><input type="text" id="f_modality" data-k="modality"></div>
+      <div><label for="f_engineer">받는사람 (Engineer)</label><input type="text" id="f_engineer" data-k="engineer"></div>
+      <div><label for="f_phone" class="req">연락처 (엔지니어 휴대폰)</label><input type="text" id="f_phone" data-k="phone" placeholder="010-0000-0000"></div>
+      <div style="grid-column:1/-1">
+        <label for="f_engineerEmail">엔지니어 메일 또는 Outlook 표시 이름 (참조에 추가)</label>
+        <div class="row" style="margin-top:0;flex-wrap:nowrap">
+          <input type="text" id="f_engineerEmail" data-k="engineerEmail" placeholder="예: Hong, Gildong 또는 gildong.hong@company.com">
+          <button type="button" id="btnSaveEngineer" title="다음부터 이 엔지니어의 연락처·메일을 자동으로 채웁니다">엔지니어 목록에 저장</button>
+        </div>
+      </div>
+    </div>
+
+    <h3>요청사항 (있으면 표 아래에 표시)</h3>
+    <textarea id="f_note" data-k="note" rows="2"></textarea>
+  </section>
+
+  <!-- 3. 부품 행 -->
+  <section class="card wide">
+    <h2><span class="n">3</span>부품 행 확인 · 수정</h2>
+    <div class="parts-wrap">
+      <table class="parts">
+        <thead><tr>
+          <th class="g" style="width:96px">Order/DN</th><th class="b" style="width:140px">Part#</th><th class="b" style="width:30%">Part Desc.</th>
+          <th class="b" style="width:60px">Qty</th><th class="g" style="width:120px">DN Level</th><th class="b">보내는곳</th><th style="width:40px;background:#888"></th>
+        </tr></thead>
+        <tbody id="partsBody"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button type="button" id="btnAddRow">+ 행 추가</button>
+      <span class="hint" style="margin:0">DN 12NC 칸 → DN 행, Order 칸 → Order 행. 구분을 바꾸면 DN Level·보내는곳도 맞춰서 바뀝니다.</span>
+    </div>
+  </section>
+
+  <!-- 4. 결과 -->
+  <section class="card wide">
+    <h2><span class="n">4</span>변환 결과 — [DN Request] 메일</h2>
+    <ul class="warnings" id="warnings"></ul>
+    <div class="meta">
+      <span class="k">받는 사람</span><div class="v" id="pvTo"></div><button type="button" class="small" data-copy="to">복사</button>
+      <span class="k">참조</span><div class="v" id="pvCc"></div><button type="button" class="small" data-copy="cc">복사</button>
+      <span class="k">제목</span><div class="v" id="pvSubject"></div><button type="button" class="small" data-copy="subject">복사</button>
+    </div>
+    <div id="pvBody"></div>
+    <div class="actions">
+      <button type="button" class="primary" id="btnCopyBody">본문 복사 (표 서식 유지)</button>
+      <button type="button" id="btnMailto" title="본문을 복사한 뒤 받는 사람·참조·제목이 채워진 새 메일 창을 엽니다. 본문에 Ctrl+V 하세요.">본문 복사 + 새 메일 창 열기</button>
+      <button type="button" id="btnEml" title="Outlook 에서 열면 보내기 전 상태의 메일로 열립니다">.eml 파일 저장</button>
+      <button type="button" id="btnCopyText">텍스트로 복사</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="settingsDlg">
+  <form method="dialog" id="settingsForm">
+    <div class="head">설정 — 이 PC 의 브라우저에 저장됩니다</div>
+    <div class="body">
+      <div class="full">
+        <label for="s_to">받는 사람 (To) — 세미콜론(;)으로 구분, 메일 주소 권장</label>
+        <textarea id="s_to" rows="2" placeholder="예: ups-team@example.com; Lastname, Firstname"></textarea>
+      </div>
+      <div class="full">
+        <label for="s_cc">참조 (Cc) — {engineerEmail} 자리에 요청 엔지니어가 들어갑니다</label>
+        <textarea id="s_cc" rows="2" placeholder="예: {engineerEmail}; scm-dl@example.com; service-mailbox@example.com"></textarea>
+      </div>
+      <div class="full">
+        <label for="s_engineers">엔지니어 목록 — 한 줄에 한 명: 이름 | 휴대폰 | 메일 또는 Outlook 표시 이름</label>
+        <textarea id="s_engineers" rows="4" placeholder="홍길동 | 010-0000-0000 | Hong, Gildong"></textarea>
+      </div>
+      <div>
+        <label for="s_dnLevel">DN Level 표기 — DN type | 표기</label>
+        <textarea id="s_dnLevel" rows="3" placeholder="NDAM | 명일 NDAM"></textarea>
+      </div>
+      <div>
+        <label for="s_catalog">부품 공식 명칭 (선택) — 12NC | Part Desc.</label>
+        <textarea id="s_catalog" rows="3" placeholder="453500000000 | FRU, ds EXAMPLE PART"></textarea>
+      </div>
+      <div><label for="s_subject">제목 양식</label><input type="text" id="s_subject"></div>
+      <div><label for="s_heading">본문 첫 줄 양식</label><input type="text" id="s_heading"></div>
+      <div><label for="s_intro">인사말 (본문 맨 위, 선택)</label><input type="text" id="s_intro" placeholder="예: 안녕하세요, 아래와 같이 DN 요청드립니다."></div>
+      <div><label for="s_defaultModality">기본 모달리티 (원본 제목이 없을 때)</label><input type="text" id="s_defaultModality"></div>
+      <div><label for="s_orderLevel">Order 행 DN Level</label><input type="text" id="s_orderLevel"></div>
+      <div><label for="s_orderSuffix">Order 행 보내는곳 뒤에 붙일 말</label><input type="text" id="s_orderSuffix"></div>
+      <div class="full" style="display:flex;gap:20px;flex-wrap:wrap">
+        <label class="check"><input type="checkbox" id="s_normalize"> 보내는곳 띄어쓰기 정리 (7 동 1 층 → 7동 1층)</label>
+        <label class="check"><input type="checkbox" id="s_split"> DN 표와 Order 표를 나눠서 표시</label>
+      </div>
+      <p class="hint full">사용 가능한 자리표시자: {wo} {caseNo} {hospital} {modality} {engineer} {engineerEmail}</p>
+    </div>
+    <div class="foot">
+      <button type="button" class="primary" id="btnSaveSettings">저장</button>
+      <button type="button" id="btnCancelSettings">취소</button>
+      <div style="flex:1"></div>
+      <button type="button" id="btnExport">내보내기 (.json)</button>
+      <button type="button" id="btnImport">가져오기</button>
+      <button type="button" id="btnResetSettings">기본값으로</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="converter.js"></script>
+<script src="samples.js"></script>
+<script src="config.local.js"></script>
+<script>
+(function () {
+  'use strict';
+  const C = window.DNConverter;
+  const $ = (id) => document.getElementById(id);
+  const STORE_KEY = 'dnRequestConverter.settings.v1';
+
+  // ---------------- 설정 ----------------
+  function readStored() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { return null; }
+  }
+  // 저장된 설정은 목록(엔지니어·DN Level·부품)을 그대로 사용 — 지운 항목이 기본값으로 되살아나지 않도록
+  function complete(s) {
+    const full = C.mergeSettings(s);
+    for (const k of ['engineers', 'dnLevelMap', 'partCatalog']) if (s && s[k]) full[k] = Object.assign({}, s[k]);
+    return full;
+  }
+  function loadSettings() {
+    const stored = readStored();
+    return stored ? complete(stored) : C.mergeSettings(window.DN_LOCAL_SETTINGS);
+  }
+  function saveSettings(s) {
+    state.settings = complete(s);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state.settings)); }
+    catch (e) { toast('브라우저 저장소를 쓸 수 없어 이번 창에서만 적용됩니다.'); }
+  }
+
+  const state = { html: null, settings: loadSettings(), parsed: null, model: null, rendered: null };
+
+  // ---------------- 붙여넣기 / 인식 ----------------
+  const src = $('src');
+  src.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const html = cd.getData('text/html');
+    const text = cd.getData('text/plain');
+    if (!html && !text) return;
+    e.preventDefault();
+    state.html = html || null;
+    src.value = text || C.htmlToText(html);
+    reparse(true);
+  });
+  src.addEventListener('input', () => { state.html = null; reparse(false); });
+  $('srcSubject').addEventListener('input', () => reparse(false));
+
+  $('btnSample').addEventListener('click', () => {
+    const S = window.DNSamples;
+    $('srcSubject').value = S.subject;
+    state.html = S.requestHtml;
+    src.value = C.htmlToRows(S.requestHtml).map((r) => r.join('\t')).join('\n');
+    reparse(true);
+    toast('예시(가상의 값)를 불러왔습니다. Work order·MR 번호·연락처를 입력해 보세요.');
+  });
+  $('btnClear').addEventListener('click', () => {
+    $('srcSubject').value = '';
+    src.value = '';
+    state.html = null;
+    reparse(true);
+    src.focus();
+  });
+
+  function reparse(reset) {
+    const prev = state.model;
+    state.parsed = C.parseEmail({ html: state.html || '', text: src.value, subject: $('srcSubject').value });
+    const m = C.createRequest(state.parsed, state.settings);
+    if (!reset && prev) {
+      m.wo = prev.wo;
+      m.caseNo = prev.caseNo;
+      if (prev.engineer === m.engineer) {
+        if (!m.phone) m.phone = prev.phone;
+        if (!m.engineerEmail) m.engineerEmail = prev.engineerEmail;
+      }
+    }
+    state.model = m;
+    renderFields();
+    renderForm();
+    renderParts();
+    renderPreview();
+  }
+
+  function renderFields() {
+    const p = state.parsed;
+    const has = Object.keys(p.fields).length;
+    const mode = $('srcMode');
+    mode.className = 'badge' + (has ? ' ok' : '');
+    mode.textContent = !has
+      ? (src.value.trim() ? '인식된 항목 없음 — 양식을 확인하세요' : '붙여넣기 대기 중')
+      : (p.source === 'html' ? '표(HTML) 서식으로 인식' : '텍스트로 인식') + ' · ' + has + '/' + C.SOURCE_FIELDS.length + '개 항목';
+
+    const tb = $('fieldsBody');
+    tb.textContent = '';
+    for (const f of C.SOURCE_FIELDS) {
+      const tr = document.createElement('tr');
+      const found = f.key in p.fields;
+      const value = p.fields[f.key];
+      if (!found && f.use) tr.className = 'missing';
+      const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; tr.appendChild(c); };
+      td(f.label);
+      td(found ? (value || '(빈 칸)') : (has ? '못 찾음' : '—'), 'v');
+      td(f.use || '사용 안 함', f.use ? 'use' : 'unused');
+      tb.appendChild(tr);
+    }
+
+    const s = p.subject;
+    $('subjectInfo').textContent = s
+      ? '제목 인식 → 모달리티 ' + s.modality + ' · 병원 ' + s.hospital + (s.dnCount != null ? ' · DN ' + s.dnCount + '개' : '') + (s.orderCount != null ? ' · Order ' + s.orderCount + '개' : '')
+      : ($('srcSubject').value.trim() ? '제목 양식을 인식하지 못했습니다 (예: MR / CM / 병원명 / DN 1개 / Part Order 1개)' : '');
+
+    const ul = $('missingList');
+    if (!ul.childElementCount) {
+      for (const it of C.MISSING_INFO) {
+        const li = document.createElement('li');
+        const b = document.createElement('b');
+        b.textContent = it.name;
+        li.append(b, ' — ' + it.how);
+        ul.appendChild(li);
+      }
+    }
+  }
+
+  // ---------------- 추가 입력 폼 ----------------
+  const FORM_KEYS = ['wo', 'caseNo', 'hospital', 'modality', 'engineer', 'phone', 'engineerEmail', 'note'];
+  function renderForm() {
+    for (const k of FORM_KEYS) $('f_' + k).value = state.model[k] || '';
+  }
+  for (const k of FORM_KEYS) {
+    $('f_' + k).addEventListener('input', (e) => {
+      state.model[k] = e.target.value;
+      if (k === 'engineer') {
+        const info = C.lookupEngineer(state.settings.engineers, e.target.value);
+        if (info.phone) { state.model.phone = info.phone; $('f_phone').value = info.phone; }
+        if (info.email) { state.model.engineerEmail = info.email; $('f_engineerEmail').value = info.email; }
+      }
+      renderPreview();
+    });
+  }
+  $('f_wo').addEventListener('blur', (e) => {
+    const v = C.normalizeWO(e.target.value);
+    if (v !== e.target.value) { e.target.value = v; state.model.wo = v; renderPreview(); }
+  });
+  $('f_phone').addEventListener('blur', (e) => {
+    const v = C.formatPhone(e.target.value);
+    if (v !== e.target.value) { e.target.value = v; state.model.phone = v; renderPreview(); }
+  });
+
+  $('btnSaveEngineer').addEventListener('click', () => {
+    const m = state.model;
+    const name = (m.engineer || '').trim();
+    if (!name) return toast('받는사람(Engineer) 이름이 비어 있습니다.');
+    const s = complete(state.settings);
+    s.engineers[name] = { phone: C.formatPhone(m.phone || ''), email: (m.engineerEmail || '').trim() };
+    saveSettings(s);
+    renderPreview();
+    toast(name + ' 님의 연락처·메일을 저장했습니다.');
+  });
+
+  // ---------------- 부품 행 ----------------
+  const PART_KEYS = ['partNo', 'desc', 'qty', 'dnLevel', 'location'];
+  function renderParts() {
+    const tb = $('partsBody');
+    tb.textContent = '';
+    state.model.rows.forEach((r, i) => {
+      const tr = document.createElement('tr');
+      const tdType = document.createElement('td');
+      const sel = document.createElement('select');
+      for (const t of ['DN', 'Order']) { const o = document.createElement('option'); o.value = o.textContent = t; sel.appendChild(o); }
+      sel.value = /^order$/i.test(r.type) ? 'Order' : 'DN';
+      sel.dataset.i = i; sel.dataset.k = 'type';
+      tdType.appendChild(sel);
+      tr.appendChild(tdType);
+      for (const k of PART_KEYS) {
+        const td = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.value = r[k] || ''; inp.dataset.i = i; inp.dataset.k = k;
+        td.appendChild(inp);
+        tr.appendChild(td);
+      }
+      const tdDel = document.createElement('td');
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'small'; del.textContent = '✕'; del.title = '행 삭제'; del.dataset.del = i;
+      tdDel.appendChild(del);
+      tr.appendChild(tdDel);
+      tb.appendChild(tr);
+    });
+    if (!state.model.rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7; td.className = 'hint'; td.style.padding = '10px';
+      td.textContent = '인식된 부품이 없습니다. 원본을 붙여넣거나 [+ 행 추가]로 입력하세요.';
+      tr.appendChild(td); tb.appendChild(tr);
+    }
+  }
+
+  function rowDefaults() {
+    const f = (state.parsed && state.parsed.fields) || {};
+    const s = state.settings;
+    const base = s.normalizeLocation ? C.normalizeLocation(f.dnLocation || '') : (f.dnLocation || '').trim();
+    return {
+      DN: { dnLevel: C.mapDnLevel(f.dnType || '', s.dnLevelMap), location: base },
+      Order: { dnLevel: C.fillTemplate(s.orderDnLevel, { modality: state.model.modality }), location: base ? base + (s.orderLocationSuffix || '') : '' },
+    };
+  }
+
+  $('partsBody').addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.k || el.dataset.k === 'type') return;
+    state.model.rows[+el.dataset.i][el.dataset.k] = el.value;
+    renderPreview();
+  });
+  $('partsBody').addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset.k !== 'type') return;
+    const row = state.model.rows[+el.dataset.i];
+    const d = rowDefaults();
+    const from = /^order$/i.test(row.type) ? 'Order' : 'DN';
+    const to = el.value;
+    if (!row.dnLevel || row.dnLevel === d[from].dnLevel) row.dnLevel = d[to].dnLevel;
+    if (!row.location || row.location === d[from].location) row.location = d[to].location;
+    row.type = to;
+    renderParts();
+    renderPreview();
+  });
+  $('partsBody').addEventListener('click', (e) => {
+    const i = e.target.dataset && e.target.dataset.del;
+    if (i == null) return;
+    state.model.rows.splice(+i, 1);
+    renderParts();
+    renderPreview();
+  });
+  $('btnAddRow').addEventListener('click', () => {
+    const d = rowDefaults().DN;
+    state.model.rows.push({ type: 'DN', partNo: '', desc: '', qty: '1', dnLevel: d.dnLevel, location: d.location });
+    renderParts();
+    renderPreview();
+    const inputs = $('partsBody').querySelectorAll('input[data-k="partNo"]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+
+  // ---------------- 결과 ----------------
+  function setMeta(id, list) {
+    const el = $(id);
+    el.textContent = list || '(비어 있음)';
+    el.classList.toggle('empty', !list);
+  }
+  function renderPreview() {
+    const r = C.renderEmail(state.model, state.settings);
+    state.rendered = r;
+    setMeta('pvTo', r.to.join('; '));
+    setMeta('pvCc', r.cc.join('; '));
+    setMeta('pvSubject', r.subject);
+    $('pvBody').innerHTML = r.html;
+    const ul = $('warnings');
+    ul.textContent = '';
+    const list = r.warnings.length ? r.warnings : [{ level: 'ok', msg: '모든 항목이 채워졌습니다. 복사하거나 .eml 로 저장해 보내세요.' }];
+    for (const w of list) {
+      const li = document.createElement('li');
+      li.className = w.level;
+      li.textContent = (w.level === 'error' ? '필수 · ' : w.level === 'warn' ? '확인 · ' : w.level === 'info' ? '참고 · ' : '✓ ') + w.msg;
+      ul.appendChild(li);
+    }
+  }
+
+  // ---------------- 복사 / 내보내기 ----------------
+  function legacyCopy(html, text) {
+    const onCopy = (e) => {
+      if (html) e.clipboardData.setData('text/html', html);
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+    };
+    document.addEventListener('copy', onCopy);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.removeEventListener('copy', onCopy);
+    return ok;
+  }
+  async function copy(text, html) {
+    if (legacyCopy(html, text)) return true;
+    try {
+      if (html && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+        })]);
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function hasErrors() { return state.rendered.warnings.some((w) => w.level === 'error'); }
+  async function copyBody() {
+    const r = state.rendered;
+    const ok = await copy(r.text, r.html);
+    toast(ok ? (hasErrors() ? '복사했습니다 — 단, 빨간색 필수 항목이 남아 있습니다.' : '본문을 복사했습니다. 메일 본문에 Ctrl+V 하세요.') : '복사에 실패했습니다. 미리보기를 직접 선택해 복사하세요.');
+    return ok;
+  }
+
+  $('btnCopyBody').addEventListener('click', copyBody);
+  $('btnCopyText').addEventListener('click', async () => {
+    toast((await copy(state.rendered.text)) ? '텍스트(탭 구분)로 복사했습니다.' : '복사에 실패했습니다.');
+  });
+  document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    const r = state.rendered;
+    const k = b.dataset.copy;
+    const v = k === 'subject' ? r.subject : r[k].join('; ');
+    if (!v) return toast('복사할 내용이 없습니다.');
+    toast((await copy(v)) ? '복사했습니다: ' + v : '복사에 실패했습니다.');
+  }));
+  $('btnMailto').addEventListener('click', async () => {
+    await copyBody();
+    const r = state.rendered;
+    if ([...r.to, ...r.cc].some((x) => !x.includes('@'))) {
+      toast('메일 주소가 아닌 수신자(이름)는 메일 창에서 다시 확인하세요. 본문은 Ctrl+V.');
+    }
+    window.location.href = C.buildMailto(r);
+  });
+  $('btnEml').addEventListener('click', () => {
+    const r = state.rendered;
+    download(C.emlFileName(r), C.buildEml(r), 'message/rfc822');
+    toast(hasErrors() ? '.eml 저장 — 빨간색 필수 항목을 확인하세요.' : '.eml 을 저장했습니다. 열면 Outlook 새 메일로 열립니다.');
+  });
+  function download(name, content, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  // ---------------- 설정 창 ----------------
+  const dlg = $('settingsDlg');
+  const mapToLines = (obj, fn) => Object.entries(obj || {}).map(fn).join('\n');
+  const lines = (text) => String(text || '').split(/\r?\n/).map((l) => l.split('|').map((x) => x.trim())).filter((p) => p[0]);
+  function fillDialog(s) {
+    $('s_to').value = s.to || '';
+    $('s_cc').value = s.cc || '';
+    $('s_engineers').value = mapToLines(s.engineers, ([n, v]) => [n, (v && v.phone) || '', (v && v.email) || ''].join(' | '));
+    $('s_dnLevel').value = mapToLines(s.dnLevelMap, ([k, v]) => k + ' | ' + v);
+    $('s_catalog').value = mapToLines(s.partCatalog, ([k, v]) => k + ' | ' + v);
+    $('s_subject').value = s.subjectTemplate || '';
+    $('s_heading').value = s.headingTemplate || '';
+    $('s_intro').value = s.intro || '';
+    $('s_defaultModality').value = s.defaultModality || '';
+    $('s_orderLevel').value = s.orderDnLevel || '';
+    $('s_orderSuffix').value = s.orderLocationSuffix || '';
+    $('s_normalize').checked = !!s.normalizeLocation;
+    $('s_split').checked = !!s.splitTables;
+  }
+  function readDialog() {
+    const engineers = {};
+    for (const [n, phone, email] of lines($('s_engineers').value)) engineers[n] = { phone: phone ? C.formatPhone(phone) : '', email: email || '' };
+    const dnLevelMap = {};
+    for (const [k, v] of lines($('s_dnLevel').value)) dnLevelMap[k] = v || k;
+    const partCatalog = {};
+    for (const [k, v] of lines($('s_catalog').value)) if (v) partCatalog[k.replace(/\D/g, '')] = v;
+    return {
+      to: $('s_to').value.trim(), cc: $('s_cc').value.trim(), engineers, dnLevelMap, partCatalog,
+      subjectTemplate: $('s_subject').value, headingTemplate: $('s_heading').value, intro: $('s_intro').value,
+      defaultModality: $('s_defaultModality').value.trim() || 'MR',
+      orderDnLevel: $('s_orderLevel').value, orderLocationSuffix: $('s_orderSuffix').value,
+      normalizeLocation: $('s_normalize').checked, splitTables: $('s_split').checked,
+    };
+  }
+  // 직접 입력한 Work order·MR 번호는 유지하고, 원본 인식 결과를 새 설정으로 다시 계산
+  const applySettingsChange = () => reparse(false);
+  $('btnSettings').addEventListener('click', () => { fillDialog(state.settings); dlg.showModal(); });
+  $('btnCancelSettings').addEventListener('click', () => dlg.close());
+  $('btnSaveSettings').addEventListener('click', () => {
+    saveSettings(readDialog());
+    dlg.close();
+    applySettingsChange();
+    toast('설정을 저장했습니다.');
+  });
+  $('btnResetSettings').addEventListener('click', () => {
+    if (!confirm('저장된 설정을 지우고 기본값으로 되돌릴까요?')) return;
+    try { localStorage.removeItem(STORE_KEY); } catch (e) { /* 무시 */ }
+    state.settings = loadSettings();
+    fillDialog(state.settings);
+    applySettingsChange();
+    toast('기본값으로 되돌렸습니다.');
+  });
+  $('btnExport').addEventListener('click', () => {
+    download('dn-request-settings.json', JSON.stringify(readDialog(), null, 2), 'application/json');
+  });
+  $('btnImport').addEventListener('click', () => $('importFile').click());
+  $('importFile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      fillDialog(complete(JSON.parse(await file.text())));
+      toast('불러왔습니다. [저장]을 눌러 적용하세요.');
+    } catch (err) {
+      toast('설정 파일을 읽지 못했습니다.');
+    }
+  });
+
+  // ---------------- 기타 ----------------
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+
+  reparse(true);
+})();
+</script>
+</body>
+</html>

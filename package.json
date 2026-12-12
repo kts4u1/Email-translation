@@ -1,0 +1,15 @@
+{
+  "name": "dn-request-converter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "엔지니어 파트 요청 메일을 UPS·SCM 팀 [DN Request] 메일 양식으로 변환",
+  "license": "UNLICENSED",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e.browser.mjs && node tests/vba.browser.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

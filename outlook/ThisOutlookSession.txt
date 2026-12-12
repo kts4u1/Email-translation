@@ -1,0 +1,23 @@
+' ===== DN Request auto conversion: paste into ThisOutlookSession =====
+' Requires the DNRequestAuto and DNRequestConfig modules.
+' If ThisOutlookSession already has one of these procedures, do not paste it twice:
+' add only the DNRequest_... line inside your existing procedure.
+' The "Private WithEvents" line must stay at the very top of ThisOutlookSession.
+
+Private WithEvents dnSharedInbox As Outlook.Items
+
+Private Sub Application_Startup()
+    Set dnSharedInbox = DNRequest_SharedInboxItems()
+End Sub
+
+Private Sub Application_NewMailEx(ByVal EntryIDCollection As String)
+    DNRequest_OnNewMail EntryIDCollection
+End Sub
+
+Private Sub dnSharedInbox_ItemAdd(ByVal Item As Object)
+    DNRequest_HandleIncoming Item
+End Sub
+
+Private Sub Application_ItemSend(ByVal Item As Object, Cancel As Boolean)
+    DNRequest_CheckBeforeSend Item, Cancel
+End Sub

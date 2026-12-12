@@ -1,0 +1,472 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace DnRequest.Tests
+{
+    /// <summary>가짜 Outlook 으로 MailWatcher 와 설정 파일 동작 확인 (이름·번호는 모두 가상의 값)</summary>
+    internal static class WatcherTests
+    {
+        private static int passed, failed, failedCases;
+        private static string current = "";
+
+        private static void Check(bool ok, string what)
+        {
+            if (ok) return;
+            failed++;
+            Console.WriteLine("  실패: [" + current + "] " + what);
+        }
+
+        private static void Eq<T>(T expected, T actual, string what)
+        {
+            Check(EqualityComparer<T>.Default.Equals(expected, actual), what + "\n    기대: " + expected + "\n    실제: " + actual);
+        }
+
+        private static void Seq(IEnumerable<string> expected, IEnumerable<string> actual, string what)
+        {
+            Check(expected.SequenceEqual(actual), what + "\n    기대: " + string.Join(" | ", expected) + "\n    실제: " + string.Join(" | ", actual));
+        }
+
+        private static void Case(string name, Action body)
+        {
+            current = name;
+            int before = failed;
+            try
+            {
+                body();
+            }
+            catch (Exception e)
+            {
+                failed++;
+                Console.WriteLine("  예외: [" + name + "] " + e);
+            }
+            if (failed == before)
+            {
+                passed++;
+                Console.WriteLine("ok - " + name);
+            }
+            else
+            {
+                failedCases++;
+                Console.WriteLine("not ok - " + name);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 예시 메일 (가상의 값)
+        // ---------------------------------------------------------------------
+        private const string Subject = "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개";
+
+        private static readonly string[][] Rows =
+        {
+            new[] { "Engineer", "홍길동" },
+            new[] { "Hospital", "한빛대병원 Ingenia 3.0T CX" },
+            new[] { "Customer contact", "010-9999-8888" },
+            new[] { "DN type (2H/4H/NDAM...)", "NDAM" },
+            new[] { "DN location", "한빛대병원 7 동 1 층 MRI 실" },
+            new[] { "DN 12NC – Qty", "FRU, DS HEAD 32 CH 3.0T - 453530335876  1 개" },
+            new[] { "Order – Qty", "FRU, DS HEAD 32 CH 3.0T - 453530335876  1 개" },
+        };
+
+        private static string Text(string[][] rows) => string.Join("\r\n", rows.Select(r => r[0] + "\t" + r[1]));
+
+        private static string Html(string[][] rows)
+        {
+            var sb = new StringBuilder("<html><body><table border=1>");
+            foreach (var r in rows) sb.Append("<tr><td><b>").Append(Converter.EscapeHtml(r[0])).Append("</b></td><td>").Append(Converter.EscapeHtml(r[1])).Append("</td></tr>");
+            return sb.Append("</table><p>감사합니다.</p></body></html>").ToString();
+        }
+
+        private static string[][] WithEngineer(string name) => Rows.Select(r => r[0] == "Engineer" ? new[] { r[0], name } : r).ToArray();
+
+        private static AppSettings Settings(Action<AppSettings> edit = null)
+        {
+            var s = AppSettings.Parse(AppSettings.DefaultText + "\r\n[Mail]\r\nTo = ups-team@example.com; Lastname, Firstname\r\nCc = {engineerEmail}; scm-dl@example.com\r\n[Engineers]\r\n홍길동 = 01000000000 | Hong, Gildong\r\n");
+            edit?.Invoke(s);
+            return s;
+        }
+
+        private static FakeMail Request(FakeOutlook o, string subject = Subject, double minutesAgo = 0, string[][] rows = null, Action<FakeMail> edit = null)
+        {
+            rows = rows ?? Rows;
+            return o.Receive(subject, Text(rows), Html(rows), minutesAgo, edit);
+        }
+
+        private static FakeOutlook Started(AppSettings s = null)
+        {
+            var o = new FakeOutlook(s ?? Settings());
+            o.Tick();
+            return o;
+        }
+
+        public static int Run()
+        {
+            Case("켜기 전에 받은 메일은 건너뛰고, 켠 뒤에 받은 요청 메일만 초안으로 띄움", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                var before = Request(o, minutesAgo: 30);
+                o.Tick();
+                Eq(WatchState.Running, o.Watcher.State, "상태");
+                Eq(0, o.App.Drafts.Count, "켜기 전 메일");
+                Eq("", before.Categories, "켜기 전 메일은 표시하지 않음");
+
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-12345678", CaseNo = "800000123" });
+                var mail = Request(o);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "초안 수");
+                var d = o.App.Drafts[0];
+                Seq(new[] { "ups-team@example.com", "Lastname, Firstname" }, d.To, "받는 사람");
+                Seq(new[] { "Hong, Gildong", "scm-dl@example.com" }, d.Cc, "참조 ({engineerEmail} = 엔지니어 목록의 메일)");
+                Eq("[DN Request] WO-12345678 + 한빛대병원 + 800000123", d.Subject, "제목");
+                Check(d.Displayed && d.Recipients.Resolved && d.GetInspector.Activated == 1, "창을 띄우고 받는 사람 확인, 앞으로 가져옴");
+                Eq(0, d.Saved, "초안은 저장하거나 보내지 않음");
+                Check(d.HTMLBody.Contains("<table") && d.HTMLBody.Contains("453530335876") && d.HTMLBody.Contains("명일 NDAM")
+                      && d.HTMLBody.Contains("한빛대병원 7동 1층 MRI실 (입고시 요청)") && d.HTMLBody.Contains("010-0000-0000"), "본문 표\n" + d.HTMLBody);
+                Check(d.HTMLBody.IndexOf("<table", StringComparison.Ordinal) < d.HTMLBody.IndexOf("-- 서명 --", StringComparison.Ordinal), "본문은 서명 위");
+                Check(d.HTMLBody.Contains("<style>p{margin:0}</style>"), "서명 메일의 서식 유지");
+                Check(!d.HTMLBody.Contains("____"), "다 입력하면 빈칸 없음");
+                Eq("DN 변환", mail.Categories, "원본 메일 분류");
+                Eq(1, mail.Saved, "원본 메일 저장");
+                Eq(1, o.Asked.Count, "입력 창");
+                var a = o.Asked[0];
+                Eq("한빛대병원", a.Hospital, "입력 창: 병원 (제목의 병원 이름)");
+                Eq("홍길동", a.Engineer, "입력 창: 엔지니어");
+                Eq("DN 1건 / Order 1건", a.Parts, "입력 창: 부품");
+                Check(!a.AskPhone && !a.Manual, "목록에 있는 엔지니어는 휴대폰을 묻지 않음");
+                Eq(1, o.Watcher.Converted, "변환 수");
+
+                int calls = o.Inbox.GetNextCalls;
+                o.Tick();
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "같은 메일을 두 번 변환하지 않음");
+                Check(o.Inbox.GetNextCalls - calls <= 4, "받은 편지함이 그대로면 다시 훑지 않음 (" + (o.Inbox.GetNextCalls - calls) + ")");
+            });
+
+            Case("요청 메일이 아니거나 이미 처리한 메일은 건너뜀", () =>
+            {
+                var o = Started();
+                Request(o, "RE: " + Subject);
+                Request(o, "FW: " + Subject);
+                Request(o, "회신: " + Subject);
+                o.Receive("점심 메뉴", "오늘 점심은?");
+                o.Receive(Subject, "부품 없이 제목만 같은 메일");
+                Request(o, edit: m => m.Categories = "중요, DN 변환");
+                Request(o, edit: m => m.Class = 53); // 모임 요청 등 메일이 아닌 항목
+                Request(o, edit: m => m.ReceivedTime = o.Now.AddHours(-30)); // 늦게 동기화된 오래된 메일
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "초안 없음");
+                Eq(0, o.Asked.Count, "입력 창 없음");
+            });
+
+            Case("켠 뒤에 받았지만 늦게 동기화된 메일은 변환, 켜기 전에 받은 메일은 늦게 보여도 건너뜀", () =>
+            {
+                var o = Started();
+                o.Now = o.Now.AddMinutes(30);
+                Request(o, minutesAgo: 10); // 켠 뒤 20분에 받음, 지금 보임
+                Request(o, minutesAgo: 45); // 켜기 15분 전에 받음 (출근 전 메일이 Outlook 시작 후 동기화)
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "초안 수");
+            });
+
+            Case("RE: 건너뛰기를 끄면 회신 메일도 변환", () =>
+            {
+                var o = Started(Settings(s => s.SkipReplies = false));
+                Request(o, "RE: " + Subject);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "초안 수");
+            });
+
+            Case("입력 창에서 건너뛰기 → 초안 없음, 표시도 하지 않음", () =>
+            {
+                var o = Started();
+                o.Answers.Enqueue(null);
+                var mail = Request(o);
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "초안 수");
+                Eq("", mail.Categories, "분류");
+                o.Tick(1);
+                Eq(0, o.App.Drafts.Count, "건너뛴 메일을 다시 묻지 않음");
+                Eq(1, o.Asked.Count, "입력 창 수");
+            });
+
+            Case("빈칸으로 두면 노란 빈칸으로 남김, Work order 는 원본에서 찾아 미리 채움", () =>
+            {
+                var o = Started();
+                Request(o, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 (WO-87654321)");
+                o.Tick();
+                Eq("WO-87654321", o.Asked[0].Wo, "입력 창의 Work order");
+                var d = o.App.Drafts[0];
+                Eq("[DN Request] WO-________ + 한빛대병원 + _________", d.Subject, "제목의 빈칸 (입력 창을 비움)");
+                Check(d.HTMLBody.Contains("background:#FFFF00"), "본문의 노란 빈칸");
+            });
+
+            Case("입력 창을 쓰지 않는 설정: 원본의 Work order 만 넣고 나머지는 빈칸", () =>
+            {
+                var o = Started(Settings(s => s.AskNumbers = false));
+                Request(o, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 WO-87654321");
+                o.Tick();
+                Eq(0, o.Asked.Count, "입력 창 없음");
+                Eq("[DN Request] WO-87654321 + 한빛대병원 + _________", o.App.Drafts[0].Subject, "제목");
+            });
+
+            Case("목록에 없는 엔지니어: 휴대폰을 한 번 묻고 저장, 다음부터는 묻지 않음", () =>
+            {
+                var o = Started();
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", CaseNo = "1", Phone = "01012345678" });
+                Request(o, rows: WithEngineer("김철수"), edit: m => m.Sender = new FakeAddressEntry { Smtp = "cheolsu.kim@example.com" });
+                o.Tick();
+                Check(o.Asked[0].AskPhone, "휴대폰을 물음");
+                Seq(new[] { "김철수=010-1234-5678" }, o.SavedPhones, "저장한 번호");
+                var d = o.App.Drafts[0];
+                Check(d.HTMLBody.Contains("010-1234-5678"), "초안의 연락처");
+                Seq(new[] { "cheolsu.kim@example.com", "scm-dl@example.com" }, d.Cc, "참조: 목록에 메일이 없으면 보낸 사람 주소");
+
+                Request(o, rows: WithEngineer("김철수"));
+                o.Tick();
+                Eq(2, o.Asked.Count, "두 번째 메일");
+                Check(!o.Asked[1].AskPhone, "두 번째부터는 묻지 않음");
+                Eq(1, o.SavedPhones.Count, "다시 저장하지 않음");
+            });
+
+            Case("Exchange 가 아닌 보낸 사람: SenderEmailAddress, 그것도 없으면 이름", () =>
+            {
+                var o = Started();
+                Request(o, rows: WithEngineer("김철수"), edit: m => { m.Sender = null; m.SenderEmailAddress = "cheolsu@example.org"; });
+                Request(o, rows: WithEngineer("이영희"), minutesAgo: -0.1, edit: m => { m.Sender = new FakeAddressEntry(); m.SenderEmailAddress = "/O=EXCHANGE/CN=X"; m.SenderName = "Lee, Younghee"; });
+                o.Tick();
+                Eq(2, o.App.Drafts.Count, "초안 수");
+                Eq("Lee, Younghee", o.App.Drafts[0].Cc[0], "이름 (최근 메일부터 처리)");
+                Eq("cheolsu@example.org", o.App.Drafts[1].Cc[0], "메일 주소");
+            });
+
+            Case("일시 중지 중에 받은 메일은 다시 시작해도 변환하지 않음", () =>
+            {
+                var o = Started();
+                o.Watcher.Pause();
+                Request(o);
+                o.Tick();
+                Eq(WatchState.Paused, o.Watcher.State, "상태");
+                Eq(0, o.App.Drafts.Count, "중지 중");
+                o.Tick(5);
+                o.Watcher.Resume();
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "다시 시작한 뒤에도 중지 중에 받은 메일은 건너뜀");
+                Request(o);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "다시 시작한 뒤 받은 메일");
+            });
+
+            Case("Outlook 이 꺼져 있으면 기다렸다가, 켜지면 그동안 받은 메일도 변환", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                o.Running = false;
+                o.Tick();
+                Eq(WatchState.NoOutlook, o.Watcher.State, "Outlook 없음");
+                Request(o, minutesAgo: 60); // 프로그램을 켜기 전
+                Request(o);                 // 프로그램을 켠 뒤, Outlook 을 켜기 전
+                o.Running = true;
+                o.Tick();
+                Eq(WatchState.Running, o.Watcher.State, "연결됨");
+                Eq(1, o.App.Drafts.Count, "초안 수");
+            });
+
+            Case("Outlook 오류 → 다음 확인 때 다시 연결", () =>
+            {
+                var o = Started();
+                o.Inbox.Fail = new InvalidOperationException("RPC 서버를 사용할 수 없습니다");
+                o.Tick();
+                Eq(WatchState.Error, o.Watcher.State, "오류 상태");
+                Check(o.Watcher.LastError.Contains("RPC"), "오류 내용");
+                o.Tick();
+                Eq(1, o.Logs.Count(l => l.Contains("RPC")), "같은 오류는 한 번만 기록");
+                o.Inbox.Fail = null;
+                Request(o);
+                o.Tick();
+                Eq(WatchState.Running, o.Watcher.State, "복구");
+                Eq("", o.Watcher.LastError, "오류 지움");
+                Eq(1, o.App.Drafts.Count, "복구 뒤 변환");
+            });
+
+            Case("메일 하나에서 오류가 나도 다른 메일은 처리", () =>
+            {
+                var o = Started();
+                o.Answers.Enqueue(new AskAnswer());
+                Request(o, edit: m => m.Body = null);
+                Request(o, minutesAgo: -0.1, rows: Rows.Take(1).Concat(new[] { new[] { "DN 12NC - Qty", "" } }).ToArray());
+                Request(o, minutesAgo: -0.2);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "초안 수");
+                Check(o.Logs.Any(l => l.StartsWith("부품 정보 없음")), "부품 없는 메일은 기록만");
+            });
+
+            Case("선택한 메일 변환: 회신·이미 변환한 메일도 변환", () =>
+            {
+                var o = Started();
+                var old = Request(o, "RE: " + Subject, minutesAgo: 60 * 30, edit: m => m.Categories = "DN 변환");
+                var explorer = new FakeExplorer();
+                explorer.Selection.List.Add(old);
+                explorer.Selection.List.Add(new FakeMail { Class = 53 });
+                o.App.Window = explorer;
+                Eq(1, o.Watcher.ConvertSelected(), "변환 수");
+                Check(o.Asked[0].Manual, "직접 실행 표시");
+                Eq("DN 변환", old.Categories, "분류는 한 번만");
+
+                o.App.Window = new FakeInspectorWindow { CurrentItem = Request(o, minutesAgo: 60 * 30) };
+                Eq(1, o.Watcher.ConvertSelected(), "열어 둔 메일");
+                Eq(2, o.App.Drafts.Count, "초안 수");
+
+                o.App.Window = new FakeExplorer();
+                Eq(0, o.Watcher.ConvertSelected(), "선택 없음");
+                Check(o.Infos.Last().Contains("선택하세요"), "안내\n" + o.Infos.LastOrDefault());
+
+                explorer = new FakeExplorer();
+                explorer.Selection.List.Add(o.Receive("점심", "메뉴"));
+                o.App.Window = explorer;
+                Eq(0, o.Watcher.ConvertSelected(), "요청 메일이 아님");
+                Check(o.Infos.Last().Contains("찾지 못했습니다"), "안내\n" + o.Infos.LastOrDefault());
+
+                o.Running = false;
+                o.Inbox.Fail = new InvalidOperationException("끊김");
+                o.Tick();
+                Eq(0, o.Watcher.ConvertSelected(), "Outlook 없음");
+                Check(o.Infos.Last().Contains("Outlook 이 실행 중이 아닙니다"), "안내\n" + o.Infos.LastOrDefault());
+            });
+
+            Case("예시로 시험해 보기: 받는 사람 없이 [테스트] 초안, 실제 받는 사람은 안내", () =>
+            {
+                var o = Started();
+                Check(o.Watcher.SelfTest(), "결과");
+                var d = o.App.Drafts.Single();
+                Eq(0, d.Recipients.Count, "받는 사람 없음");
+                Check(d.Subject.StartsWith("[테스트] [DN Request] WO-10000001"), "제목: " + d.Subject);
+                Check(o.Infos.Last().Contains("ups-team@example.com; Lastname, Firstname") && o.Infos.Last().Contains("Hong, Gildong; scm-dl@example.com"), "안내\n" + o.Infos.Last());
+                Eq(0, o.Asked.Count, "입력 창 없음");
+            });
+
+            Case("InsertBody: 서명 위에, body 가 없으면 앞에", () =>
+            {
+                Eq("<html><body lang=KO><p>X</p><br><p>서명</p></body></html>", MailWatcher.InsertBody("<html><body lang=KO><p>서명</p></body></html>", "<p>X</p>"), "서명 있음");
+                Eq("<p>X</p>", MailWatcher.InsertBody("", "<p>X</p>"), "빈 본문");
+                Eq("<p>X</p><BODY", MailWatcher.InsertBody("<BODY", "<p>X</p>"), "> 없음");
+            });
+
+            Case("설정 파일: 기본값 = 변환기 기본값", () =>
+            {
+                var s = AppSettings.Parse(AppSettings.DefaultText);
+                var d = new ConverterSettings();
+                Eq(0, s.Warnings.Count, "경고: " + string.Join(", ", s.Warnings));
+                Eq(d.To, s.Conversion.To, "To");
+                Eq(d.Cc, s.Conversion.Cc, "Cc");
+                Eq(d.SubjectTemplate, s.Conversion.SubjectTemplate, "Subject");
+                Eq(d.HeadingTemplate, s.Conversion.HeadingTemplate, "Heading");
+                Eq(d.Intro, s.Conversion.Intro, "Intro");
+                Eq(d.DefaultModality, s.Conversion.DefaultModality, "DefaultModality");
+                Eq(d.OrderDnLevel, s.Conversion.OrderDnLevel, "OrderDnLevel");
+                Eq(d.OrderLocationSuffix, s.Conversion.OrderLocationSuffix, "OrderLocationSuffix (앞 공백)");
+                Eq(d.NormalizeLocation, s.Conversion.NormalizeLocation, "NormalizeLocation");
+                Eq(d.SplitTables, s.Conversion.SplitTables, "SplitTables");
+                Seq(d.DnLevelMap.Select(kv => kv.Key + "=" + kv.Value), s.Conversion.DnLevelMap.Select(kv => kv.Key + "=" + kv.Value), "DnLevel");
+                Eq(0, s.Conversion.Engineers.Count, "엔지니어 없음 (예시 줄은 주석)");
+                Eq(10, s.PollSeconds, "PollSeconds");
+                Check(s.AskNumbers && s.SkipReplies, "AskNumbers / SkipReplies");
+                Eq(24, s.MaxAgeHours, "MaxAgeHours");
+                Eq("DN 변환", s.MarkCategory, "MarkCategory");
+                Check(s.StopAt == null, "StopAt 없음");
+            });
+
+            Case("설정 파일: 값 읽기와 잘못된 줄 안내", () =>
+            {
+                var s = AppSettings.Parse(string.Join("\n", new[]
+                {
+                    "﻿[mail]",
+                    "TO = a@example.com; B, C",
+                    "Intro = \"  안녕하세요  \"",
+                    "[Engineers]",
+                    "홍 길동 = 010-1 | Hong, Gildong | x",
+                    "홍길동 = 010-2",
+                    "김철수=01033334444",
+                    "[DnLevel]",
+                    "2H = 2시간",
+                    "[PartCatalog]",
+                    "4535 3033 5876 = 코일",
+                    "[Program]",
+                    "PollSeconds = 1",
+                    "AskNumbers = 아니요",
+                    "MaxAgeHours = abc",
+                    "StopAt = 18:30",
+                    "Unknown = 1",
+                    "이상한 줄",
+                    "[Rules]",
+                    "NormalizeLocation = maybe",
+                    "  ; 주석",
+                    "# 주석",
+                }));
+                Eq("a@example.com; B, C", s.Conversion.To, "To (키 대소문자 무시)");
+                Eq("  안녕하세요  ", s.Conversion.Intro, "따옴표 안의 공백 유지");
+                Seq(new[] { "홍길동|010-2|", "김철수|01033334444|" }, s.Conversion.Engineers.Select(e => e.Name + "|" + e.Phone + "|" + e.Email), "엔지니어 (같은 이름은 나중 줄)");
+                Seq(new[] { "2H=2시간" }, s.Conversion.DnLevelMap.Select(kv => kv.Key + "=" + kv.Value), "[DnLevel] 이 있으면 그 목록만");
+                Eq("코일", s.Conversion.PartCatalog["453530335876"], "12NC 띄어쓰기 무시");
+                Eq(3, s.PollSeconds, "PollSeconds 최소 3초");
+                Check(!s.AskNumbers, "한국어 아니요");
+                Eq(24, s.MaxAgeHours, "잘못된 숫자는 기본값");
+                Eq(new TimeSpan(18, 30, 0), s.StopAt.Value, "StopAt");
+                Check(s.Conversion.NormalizeLocation, "잘못된 true/false 는 기본값");
+                Eq(4, s.Warnings.Count, "경고 수: " + string.Join(" / ", s.Warnings));
+                Check(s.Warnings.Any(w => w.StartsWith("15번째 줄") && w.Contains("숫자")), "숫자 경고에 줄 번호");
+                Check(s.Warnings.Any(w => w.Contains("Unknown")), "알 수 없는 이름");
+                Check(s.Warnings.Any(w => w.Contains("이상한 줄")), "= 없는 줄");
+                Check(AppSettings.Parse("[Program]\nStopAt = 25:00").Warnings.Count == 1, "잘못된 시각");
+                Check(AppSettings.Parse("[Program]\nStopAt = 9:05").StopAt == new TimeSpan(9, 5, 0), "9:05");
+            });
+
+            Case("설정 파일: 엔지니어 한 줄 추가는 나머지를 그대로 둠", () =>
+            {
+                string text = AppSettings.DefaultText;
+                string added = AppSettings.AddEngineerLine(text, "김=철수", "010-1234-5678", "");
+                var lines = added.Split(new[] { "\r\n" }, StringSplitOptions.None).ToList();
+                int i = lines.IndexOf("김 철수 = 010-1234-5678");
+                Check(i > 0 && lines[i - 1].StartsWith("; 홍길동") && lines[i + 1] == "" && lines[i + 2] == "[DnLevel]", "[Engineers] 끝에 추가\n" + added);
+                Eq(text.Split(new[] { "\r\n" }, StringSplitOptions.None).Length + 1, lines.Count, "한 줄만 늘어남");
+                var s = AppSettings.Parse(added);
+                Eq("010-1234-5678", s.Conversion.Engineers.Single().Phone, "다시 읽기");
+
+                string withMail = AppSettings.AddEngineerLine("[Mail]\nTo = x\n", "홍길동", "010-0000-0000", "Hong, Gildong");
+                Eq("[Mail]\r\nTo = x\r\n\r\n[Engineers]\r\n홍길동 = 010-0000-0000 | Hong, Gildong\r\n", withMail, "[Engineers] 가 없으면 끝에 만듦");
+                string last = AppSettings.AddEngineerLine("[Engineers]\r\n홍길동 = 1", "김철수", "2", "");
+                Eq("[Engineers]\r\n홍길동 = 1\r\n김철수 = 2", last, "마지막 구역");
+            });
+
+            Case("설정 파일: UTF-8 / BOM / 예전 메모장(CP949) 모두 읽음", () =>
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "dnrequest-test-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(dir);
+                try
+                {
+                    string p = Path.Combine(dir, AppSettings.FileName);
+                    AppSettings.WriteText(p, "[Mail]\r\nTo = 한글\r\n");
+                    var bytes = File.ReadAllBytes(p);
+                    Check(bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF, "BOM 을 붙여 저장 (메모장 호환)");
+                    Eq("[Mail]\r\nTo = 한글\r\n", AppSettings.ReadText(p), "BOM");
+                    File.WriteAllBytes(p, Encoding.UTF8.GetBytes("To = 한글"));
+                    Eq("To = 한글", AppSettings.ReadText(p), "BOM 없는 UTF-8");
+                    File.WriteAllBytes(p, Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("To = 한글")).ToArray());
+                    Eq("To = 한글", AppSettings.ReadText(p), "UTF-16");
+                    File.WriteAllBytes(p, new byte[] { 0x54, 0x6F, 0x20, 0x3D, 0x20, 0xC7, 0xD1, 0xB1, 0xDB }); // "To = 한글" (CP949)
+                    string cp = AppSettings.ReadText(p);
+                    Check(cp.StartsWith("To = ") && !cp.Contains("���"), "CP949 는 오류 없이 읽음 (Linux 에는 949 가 없어 대체 문자) " + cp);
+                }
+                finally
+                {
+                    Directory.Delete(dir, true);
+                }
+            });
+
+            Console.WriteLine();
+            Console.WriteLine("# pass " + passed);
+            Console.WriteLine("# fail " + failedCases);
+            return failed == 0 ? 0 : 1;
+        }
+    }
+}

@@ -1,10 +1,14 @@
 # DN Request 변환기
 
 엔지니어가 보내는 **파트 배송(DN)·파트 오더 요청 메일**을 UPS·SCM 팀에 보내는
-**`[DN Request]` 메일 양식**으로 바꿔 주는 브라우저 도구입니다.
+**`[DN Request]` 메일 양식**으로 바꿔 줍니다. 두 가지 방법이 있고 변환 규칙은 같습니다.
 
-- 설치 없이 HTML 파일을 크롬·엣지에서 열어 사용합니다.
-- 붙여넣은 메일 내용은 **PC 브라우저 안에서만 처리**되고 외부로 전송되지 않습니다.
+| | 방법 | 설명 |
+|---|---|---|
+| **Outlook 자동 변환** | Outlook 매크로 ([3장](#3-outlook-자동-변환-매크로)) | 요청 메일이 오면 바로 `[DN Request]` 새 메일 창을 띄웁니다. 보내기는 직접 누릅니다. |
+| **브라우저 변환기** | `index.html` ([2장](#2-사용-방법-브라우저-변환기)) | 설치 없이 크롬·엣지에서 열어 메일 본문을 붙여 넣습니다. |
+
+- 메일 내용은 **PC 안에서만 처리**되고 외부로 전송되지 않습니다.
 
 ```
 [요청 메일]  MR / CM / 병원 / DN 1개 / Part Order 1개        [변환 결과]  [DN Request] WO-xxxxxxxx + 병원 + MR번호
@@ -51,7 +55,7 @@
 
 ---
 
-## 2. 사용 방법
+## 2. 사용 방법 (브라우저 변환기)
 
 1. `index.html` 을 더블클릭해 크롬·엣지로 엽니다. (단일 파일 버전은 아래 3번 참고)
 2. **처음 한 번만** 오른쪽 위 **⚙ 설정**에서 입력하고 저장합니다.
@@ -70,7 +74,68 @@
 
 ---
 
-## 3. 설정 공유 · 팀 배포
+## 3. Outlook 자동 변환 (매크로)
+
+요청 메일이 도착하면 Outlook 이 `[DN Request]` 새 메일 창을 **보내기 직전 상태로** 띄웁니다.
+받는 사람·참조·제목·표가 채워져 있고, **보내기는 직접 누릅니다** (자동으로 보내지 않음).
+
+```
+요청 메일 도착 → 요청 메일인지 확인 → Work order·MR 번호 입력 창 → [DN Request] 새 메일 창 (확인 후 직접 보내기)
+```
+
+- 필요: Windows 용 **클래식 Outlook**(새 Outlook·웹 Outlook 은 매크로를 지원하지 않음), 한국어 Windows.
+- 매크로의 변환 결과는 브라우저 변환기와 같습니다 (테스트에서 두 결과를 글자 단위로 비교).
+
+### 설치 (한 번만)
+
+1. **매크로 허용**: Outlook **파일 → 옵션 → 보안 센터 → 보안 센터 설정 → 매크로 설정 → "모든 매크로에 대해 알림"**.
+   회사 정책으로 바꿀 수 없으면 IT 담당자에게 문의하세요.
+2. **Alt+F11** 로 VBA 편집기를 엽니다.
+3. **파일 → 파일 가져오기**로 `outlook/import/` 폴더의 `DNRequestConfig.bas`, `DNRequestAuto.bas` 를 차례로 가져옵니다.
+   - 꼭 `outlook/import/` 의 파일을 쓰세요. `outlook/` 바로 아래의 `.bas` 는 UTF-8 원본이라 가져오면 한글이 깨집니다.
+4. 왼쪽 **Project1 → Microsoft Outlook Objects → ThisOutlookSession** 을 더블클릭하고
+   `outlook/import/ThisOutlookSession.txt` 내용을 붙여 넣습니다.
+   - 이미 `Application_Startup` 같은 같은 이름의 프로시저가 있으면 새로 만들지 말고, 그 안에 해당 줄만 합칩니다.
+5. **DNRequestConfig** 모듈에서 받는 사람·참조·엔지니어 목록을 입력합니다 (아래 표).
+6. **Ctrl+S** 로 저장하고 Outlook 을 다시 시작합니다. 매크로 사용 여부를 물으면 **매크로 사용**.
+7. 확인: Outlook 에서 **Alt+F8 → `DNRequest_SelfTest` → 실행**. 예시 데이터로 `[테스트]` 초안이 뜨고,
+   실제 메일에 들어갈 받는 사람·참조가 안내 창에 나오면 설치 완료입니다. (초안은 보내지 말고 닫으세요.)
+
+### 설정 (DNRequestConfig 모듈)
+
+| 설정 | 내용 | 예 |
+|---|---|---|
+| `CFG_TO` | 받는 사람. `;` 로 구분, 메일 주소 또는 주소록 표시 이름 | `"ups-team@example.com; Lastname, Firstname"` |
+| `CFG_CC` | 참조. `{engineerEmail}` = 요청한 엔지니어 | `"{engineerEmail}; scm-dl@example.com"` |
+| `CFG_ENGINEERS` | 엔지니어 목록 `이름\|휴대폰\|메일 또는 표시 이름` 을 `;` 로 연결 | `"홍길동\|010-0000-0000\|Hong, Gildong"` |
+| `CFG_SHARED_MAILBOX` | 요청 메일이 내 받은 편지함이 아니라 **공유 사서함**(팀 공용 계정)으로 오면 그 표시 이름 | `"MR.Service"` |
+| `CFG_ASK_NUMBERS` | Work order·MR 번호·휴대폰을 입력 창으로 물어볼지 (`False`: 빈칸으로 표시만) | `True` |
+| `CFG_AUTO_ENABLED` | `False` 면 자동 변환을 끄고 수동 변환만 | `True` |
+| 그 밖 | 제목·DN Level 표기·Order 행 문구·부품 공식 명칭·표 분리 | 브라우저 변환기 설정과 같음 |
+
+- 목록에 없는 엔지니어는 처음 한 번 휴대폰 번호를 묻고, 그 PC 에 기억해 다음부터 자동으로 씁니다.
+- 참조의 `{engineerEmail}` 은 엔지니어 목록의 메일, 없으면 요청 메일을 보낸 사람입니다.
+- 제목·본문에 `WO-…` 번호가 있으면 Work order 는 묻지 않습니다.
+- 입력 창을 비워 두면 초안에 노란색 빈칸(`WO-________` 등)으로 남고, 빈칸이 남은 채 **보내기**를 누르면 한 번 더 확인합니다.
+
+### 동작 규칙
+
+- **자동 변환 대상**: 제목이 `MR / CM / 병원 / …` 형식이고 본문에 `DN 12NC` 또는 `Order – Qty` 가 있는 메일.
+- **제외**: `RE:`·`FW:`·`회신`·`전달` 메일, 받은 지 24시간이 지난 메일(`CFG_MAX_AGE_HOURS`), 이미 변환한 메일.
+- 변환한 원본 메일에는 분류 **`DN 변환`** 이 붙어, 같은 메일을 두 번 변환하지 않습니다.
+- **수동 변환**: 메일을 선택하거나 열어 둔 상태에서 **Alt+F8 → `DNRequest_ConvertSelected`**.
+  **파일 → 옵션 → 빠른 실행 도구 모음 → 명령 선택: 매크로**에서 추가해 두면 버튼 하나로 씁니다.
+  수동 변환은 회신 메일·이미 변환한 메일도 변환합니다.
+- 본문의 표는 HTML 로 읽고(스크립트·이미지 주소 등은 지운 뒤 읽음), 읽지 못하면 텍스트 본문으로 읽습니다.
+
+### 매크로 수정
+
+`outlook/*.bas`(UTF-8 원본)를 고친 뒤 `npm run build` 로 `outlook/import/`(CP949·CRLF)를 다시 만듭니다.
+`npm test` 가 가져오기용 파일이 원본과 같은지, 매크로 결과가 브라우저 변환기와 같은지 확인합니다.
+
+---
+
+## 4. 설정 공유 · 팀 배포
 
 - 설정은 각 PC 브라우저에 저장됩니다. 설정 창의 **내보내기(.json) / 가져오기**로 동료와 공유할 수 있습니다.
 - 팀 공용 기본값을 넣은 **단일 HTML 파일**을 만들려면:
@@ -85,7 +150,7 @@
 
 ---
 
-## 4. 파일 구성
+## 5. 파일 구성
 
 | 파일 | 내용 |
 |---|---|
@@ -93,16 +158,25 @@
 | `converter.js` | 변환 로직 (브라우저·Node 공용, 의존성 없음) — 항목 인식 규칙 `SOURCE_FIELDS`, 기본 설정 `DEFAULT_SETTINGS` |
 | `samples.js` | 예시 데이터 (가상의 값, Outlook 복사 HTML 형태) |
 | `config.local.example.js` | 팀 공용 기본 설정 예시 |
-| `scripts/build.mjs` | 단일 HTML 파일 생성 |
+| `outlook/DNRequestAuto.bas` | Outlook 매크로 원본 (UTF-8) — 요청 메일 판별·변환·새 메일 창 |
+| `outlook/DNRequestConfig.bas` | Outlook 매크로 설정 원본 (UTF-8) |
+| `outlook/ThisOutlookSession.txt` | Outlook 이벤트 연결 코드 |
+| `outlook/import/` | **VBA 편집기로 가져올 파일** (CP949·CRLF, `npm run build` 로 생성) |
+| `scripts/build.mjs` | 단일 HTML 파일, `outlook/import/` 생성 |
 | `tests/` | 단위 테스트(`node --test`), 브라우저 테스트(Playwright) |
+| `tests/vba/` | 테스트 전용: Outlook 없이 매크로를 실행하는 VBA 번역기와 가짜 Outlook |
 
 요청 양식의 항목 이름이 바뀌면 `converter.js` 의 `SOURCE_FIELDS` 정규식을, DN Level 표기·제목 양식 등은
 화면의 설정(또는 `DEFAULT_SETTINGS`)을 고치면 됩니다.
 
-## 5. 개발
+## 6. 개발
 
 ```bash
-npm test            # 단위 테스트 (Node 18 이상)
+npm test            # 단위 테스트 + Outlook 매크로 테스트 (Node 18 이상)
 npm run test:e2e    # 브라우저 테스트 (Playwright + Chromium 필요)
-npm run build       # dist/dn-request-converter.html
+npm run build       # dist/dn-request-converter.html, outlook/import/
 ```
+
+Outlook 매크로 테스트는 `tests/vba/vba.js` 가 VBA 코드를 JavaScript 로 옮겨 가짜 Outlook 위에서 실행합니다.
+VBA 에서 자주 틀리는 부분(Set 누락, Nothing 참조, 단락 평가 없는 And, 1부터 세는 문자열 위치,
+VBScript 정규식이 지원하지 않는 문법 등)은 오류로 잡지만, **실제 Outlook 에서의 확인을 대신하지는 않습니다.**

@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "test:e2e": "node tests/e2e.browser.mjs",
+    "test:e2e": "node tests/e2e.browser.mjs && node tests/vba.browser.mjs",
     "build": "node scripts/build.mjs"
   },
   "engines": {

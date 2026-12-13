@@ -267,3 +267,33 @@ test('빈칸(____) 표시 = Outlook 매크로와 같다', () => {
   });
   assert.match(res[0].out.html, /<span style="background:#FFFF00">010-____-____<\/span>/);
 });
+
+test('주소록(기록·자주 쓴 순서·기본값 변환) = converter.js', () => {
+  const records = [
+    { to: 'UPS@example.com; Lastname, Firstname', cc: 'Hong, Gildong; scm-dl@example.com', day: '2026-12-01' },
+    { to: ['ups@example.com'], cc: 'Kim, Cheolsu; scm-dl@example.com;; ', day: '2026-12-02' },
+    { to: 'ups@example.com; Park, Younghee', cc: 'SCM-DL@example.com; Park, Younghee', day: '2026-12-03' },
+    { to: '', cc: 'service@example.com', day: '2026-12-03' },
+    { to: 'Lastname, Firstname', cc: '', day: '2026-11-30' },
+  ];
+  const suggest = [
+    { field: 'to' }, { field: 'cc' }, { field: 'to', exclude: 'ups@example.com; Lastname, Firstname' },
+    { field: 'cc', exclude: ['SCM-dl@example.com'], limit: 2 }, { field: 'cc', limit: 0 },
+  ];
+  const template = [
+    { list: ['Hong, Gildong', 'scm-dl@example.com'], engineerEmail: 'hong, gildong', previous: '{engineerEmail}; scm-dl@example.com' },
+    { list: 'scm-dl@example.com; Park, Younghee', engineerEmail: '', previous: '{engineerEmail}; scm-dl@example.com' },
+    { list: 'scm-dl@example.com', engineerEmail: 'Hong, Gildong', previous: '{engineerEmail}; scm-dl@example.com' },
+    { list: 'a@example.com; b@example.com', engineerEmail: '', previous: 'x@example.com; y@example.com; {engineerEmail}' },
+    { list: '', engineerEmail: '', previous: '{engineerEmail}' },
+    { list: 'A@example.com; a@example.com', engineerEmail: '', previous: '' },
+  ];
+  const [res] = cs([{ op: 'addressBook', records, suggest, template }]);
+  let book = {};
+  for (const r of records) book = C.recordAddresses(book, r.to, r.cc, r.day);
+  assert.deepEqual(res.book, Object.values(book));
+  assert.deepEqual(res.suggest, suggest.map((q) => C.suggestAddresses(book, q.field, q.exclude, q.limit)));
+  assert.deepEqual(res.template, template.map((t) => C.recipientsToTemplate(t.list, t.engineerEmail, t.previous)));
+  assert.deepEqual(res.suggest[0].slice(0, 2), ['ups@example.com', 'Lastname, Firstname'], '받는 사람으로 많이 쓴 순서');
+  assert.equal(res.suggest[1][0], 'scm-dl@example.com'.replace('scm-dl', 'SCM-DL'), '참조로 많이 쓴 주소 (마지막에 쓴 표기)');
+});

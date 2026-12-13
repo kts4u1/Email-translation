@@ -72,6 +72,8 @@ namespace DnRequest.Tests
                     return Converter.MapDnLevel(Str(r, "s"), new ConverterSettings().DnLevelMap);
                 case "convert":
                     return Convert(r);
+                case "addressBook":
+                    return Book(r);
                 default:
                     throw new InvalidOperationException("unknown op " + op);
             }
@@ -113,6 +115,36 @@ namespace DnRequest.Tests
                     ["cc"] = new JsonArray(outp.Cc.Select(x => (JsonNode)x).ToArray()),
                     ["html"] = outp.Html,
                 },
+            };
+        }
+
+        private static List<string> Strings(JsonNode n)
+        {
+            if (n == null) return null;
+            if (n is JsonArray a) return a.Select(x => x.GetValue<string>()).ToList();
+            return new List<string> { n.GetValue<string>() };
+        }
+
+        // 주소록: 기록 → 추천 → 기본값 변환
+        private static JsonNode Book(JsonObject r)
+        {
+            var book = new List<AddressEntry>();
+            foreach (var rec in r["records"].AsArray())
+                AddressBook.Record(book, Strings(rec["to"]), Strings(rec["cc"]), rec["day"].GetValue<string>());
+            var suggest = new JsonArray();
+            foreach (var q in r["suggest"].AsArray())
+            {
+                int limit = q["limit"] == null ? 8 : q["limit"].GetValue<int>();
+                suggest.Add((JsonNode)new JsonArray(AddressBook.Suggest(book, q["field"].GetValue<string>(), Strings(q["exclude"]), limit).Select(x => (JsonNode)x).ToArray()));
+            }
+            var templates = new JsonArray();
+            foreach (var t in r["template"].AsArray())
+                templates.Add((JsonNode)AddressBook.ToTemplate(Strings(t["list"]), t["engineerEmail"]?.GetValue<string>() ?? "", t["previous"]?.GetValue<string>() ?? ""));
+            return new JsonObject
+            {
+                ["book"] = new JsonArray(book.Select(e => (JsonNode)new JsonObject { ["addr"] = e.Addr, ["to"] = e.To, ["cc"] = e.Cc, ["last"] = e.Last }).ToArray()),
+                ["suggest"] = suggest,
+                ["template"] = templates,
             };
         }
 

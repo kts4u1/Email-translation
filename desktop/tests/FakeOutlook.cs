@@ -172,7 +172,7 @@ namespace DnRequest.Tests
     }
 
     /// <summary>가짜 Outlook + 가짜 화면 + MailWatcher 한 벌</summary>
-    public sealed class FakeOutlook : IOutlookConnector, IUserInterface
+    public sealed class FakeOutlook : IOutlookConnector, IUserInterface, ISettingsStore
     {
         public const string Signature = "<html><head><style>p{margin:0}</style></head><body lang=KO link=\"#0563C1\"><div class=WordSection1><p class=MsoNormal>-- 서명 --</p></div></body></html>";
 
@@ -184,6 +184,8 @@ namespace DnRequest.Tests
         public readonly List<string> Infos = new List<string>();
         public readonly List<string> Logs = new List<string>();
         public readonly List<string> SavedPhones = new List<string>();
+        public readonly List<string> SavedDefaults = new List<string>();
+        public int Recorded;
         public AppSettings Settings;
         public readonly MailWatcher Watcher;
         private int seq;
@@ -191,11 +193,27 @@ namespace DnRequest.Tests
         public FakeOutlook(AppSettings settings)
         {
             Settings = settings;
-            Watcher = new MailWatcher(() => Settings, this, this, Logs.Add, () => Now, (name, phone) =>
-            {
-                SavedPhones.Add(name + "=" + phone);
-                Settings.Conversion.Engineers.Add(new Engineer { Name = name, Phone = phone });
-            });
+            Watcher = new MailWatcher(() => Settings, this, this, Logs.Add, () => Now, this);
+        }
+
+        // 설정 파일 대신 Settings 를 바로 고침 (실제 프로그램은 파일에 쓰고 다시 읽음)
+        public void SavePhone(string name, string phone)
+        {
+            SavedPhones.Add(name + "=" + phone);
+            Settings.Conversion.Engineers.Add(new Engineer { Name = name, Phone = phone });
+        }
+
+        public void RecordRecipients(IList<string> to, IList<string> cc)
+        {
+            Recorded++;
+            AddressBook.Record(Settings.AddressBook, to, cc, Now.ToString("yyyy-MM-dd"));
+        }
+
+        public void SaveDefaultRecipients(string to, string cc)
+        {
+            SavedDefaults.Add(to + " / " + cc);
+            Settings.Conversion.To = to;
+            Settings.Conversion.Cc = cc;
         }
 
         public FakeItems Inbox => App.Session.Inbox.Items;

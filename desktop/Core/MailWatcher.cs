@@ -12,12 +12,31 @@ namespace DnRequest
         public string Wo = "";
         public bool AskPhone;
         public bool Manual;
+        /// <summary>처음에 넣어 둘 받는 사람·참조 (설정의 기본값, "; " 로 구분)</summary>
+        public string To = "", Cc = "";
+        /// <summary>주소록: 받는 사람 / 참조로 많이 쓴 주소부터</summary>
+        public List<string> ToSuggestions = new List<string>(), CcSuggestions = new List<string>();
     }
 
     /// <summary>입력 창의 답 (null = 건너뛰기)</summary>
     public sealed class AskAnswer
     {
         public string Wo = "", CaseNo = "", Phone = "";
+        /// <summary>받는 사람·참조 (null: 설정의 기본값 그대로)</summary>
+        public string To, Cc;
+        /// <summary>이 받는 사람·참조를 다음부터 처음에 넣을 기본값으로 저장</summary>
+        public bool SaveAsDefault;
+    }
+
+    /// <summary>설정 파일에 저장 (테스트에서는 가짜로 바꾼다)</summary>
+    public interface ISettingsStore
+    {
+        /// <summary>새로 알게 된 엔지니어 휴대폰</summary>
+        void SavePhone(string name, string phone);
+        /// <summary>초안에 넣은 받는 사람·참조를 주소록에 기록</summary>
+        void RecordRecipients(IList<string> to, IList<string> cc);
+        /// <summary>기본 받는 사람·참조 (설정 양식: {engineerEmail} 포함)</summary>
+        void SaveDefaultRecipients(string to, string cc);
     }
 
     /// <summary>화면 (WinForms). 테스트에서는 가짜로 바꾼다</summary>
@@ -55,7 +74,7 @@ namespace DnRequest
         private readonly IUserInterface ui;
         private readonly Action<string> log;
         private readonly Func<DateTime> now;
-        private readonly Action<string, string> savePhone;
+        private readonly ISettingsStore store;
 
         private dynamic app;
         private dynamic items;
@@ -72,16 +91,16 @@ namespace DnRequest
         /// <summary>이 시각 이후에 받은 메일만 자동 변환 (켠 시각 / 다시 시작한 시각)</summary>
         public DateTime WatchingSince => watchingSince;
 
-        /// <param name="savePhone">새로 알게 된 엔지니어 휴대폰을 설정 파일에 저장 (이름, 번호)</param>
+        /// <param name="store">엔지니어 휴대폰·주소록·기본 받는 사람을 설정 파일에 저장</param>
         public MailWatcher(Func<AppSettings> settings, IOutlookConnector connector, IUserInterface ui,
-            Action<string> log, Func<DateTime> now, Action<string, string> savePhone)
+            Action<string> log, Func<DateTime> now, ISettingsStore store)
         {
             this.settings = settings;
             this.connector = connector;
             this.ui = ui;
             this.log = log ?? (_ => { });
             this.now = now ?? (() => DateTime.Now);
-            this.savePhone = savePhone ?? ((a, b) => { });
+            this.store = store;
             watchingSince = this.now();
             this.log("자동 변환 시작: " + watchingSince.ToString("HH:mm") + " 이후 받은 메일");
         }
@@ -271,6 +290,8 @@ namespace DnRequest
 
             model.Wo = Converter.FindWO(subject + "\n" + body);
             if (model.EngineerEmail.Length == 0) model.EngineerEmail = SenderAddress(mail);
+            var defaults = Converter.RenderEmail(model, s.Conversion);
+            List<string> to = defaults.To, cc = defaults.Cc;
             if (s.AskNumbers)
             {
                 int dn = model.Rows.Count(r => r.Type == "DN");
@@ -283,6 +304,10 @@ namespace DnRequest
                     Wo = model.Wo,
                     AskPhone = Converter.FormatPhone(model.Phone).Length == 0,
                     Manual = manual,
+                    To = string.Join("; ", to),
+                    Cc = string.Join("; ", cc),
+                    ToSuggestions = AddressBook.Suggest(s.AddressBook, "to", null, 30),
+                    CcSuggestions = AddressBook.Suggest(s.AddressBook, "cc", null, 30),
                 });
                 if (answer == null)
                 {
@@ -297,34 +322,51 @@ namespace DnRequest
                     model.Phone = phone;
                     if (model.Engineer.Length > 0)
                     {
-                        try
-                        {
-                            savePhone(model.Engineer, phone);
-                        }
-                        catch (Exception e)
-                        {
-                            log("휴대폰 번호 저장 실패: " + e.Message);
-                        }
+                        Save("휴대폰 번호 저장", () => store?.SavePhone(model.Engineer, phone));
                     }
+                }
+                if (answer.To != null) to = Converter.SplitRecipients(answer.To);
+                if (answer.Cc != null) cc = Converter.SplitRecipients(answer.Cc);
+                if (answer.SaveAsDefault)
+                {
+                    string toTpl = AddressBook.ToTemplate(to, model.EngineerEmail, s.Conversion.To);
+                    string ccTpl = AddressBook.ToTemplate(cc, model.EngineerEmail, s.Conversion.Cc);
+                    Save("기본 받는 사람 저장", () => store?.SaveDefaultRecipients(toTpl, ccTpl));
+                    log("기본 받는 사람·참조 저장: " + toTpl + " / " + ccTpl);
                 }
             }
 
-            ShowDraft(model, s, true, "");
+            ShowDraft(model, s, "", to, cc);
+            Save("주소록 기록", () => store?.RecordRecipients(to, cc));
             MarkProcessed(mail, s.MarkCategory);
             Converted++;
             log("초안을 띄움: " + subject);
             return true;
         }
 
+        private void Save(string what, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                log(what + " 실패: " + e.Message);
+            }
+        }
+
         /// <summary>새 메일 창을 띄운다 (보내지 않음). 기본 서명이 있으면 본문은 서명 위에 넣는다</summary>
-        private dynamic ShowDraft(RequestModel model, AppSettings s, bool withRecipients, string subjectPrefix)
+        /// <param name="to">받는 사람 (null 이면 넣지 않음)</param>
+        private dynamic ShowDraft(RequestModel model, AppSettings s, string subjectPrefix, List<string> to, List<string> cc)
         {
             var r = Converter.RenderEmail(model, s.Conversion, placeholders: true);
+            bool withRecipients = to != null;
             dynamic draft = app.CreateItem(0);
             if (withRecipients)
             {
-                foreach (var to in r.To) draft.Recipients.Add(to).Type = OlTo;
-                foreach (var cc in r.Cc) draft.Recipients.Add(cc).Type = OlCc;
+                foreach (var a in to) draft.Recipients.Add(a).Type = OlTo;
+                foreach (var a in cc ?? new List<string>()) draft.Recipients.Add(a).Type = OlCc;
             }
             draft.Subject = subjectPrefix + r.Subject;
             draft.Display(false);
@@ -479,7 +521,7 @@ namespace DnRequest
                 model.Wo = "WO-10000001";
                 model.CaseNo = "800000001";
                 if (model.Phone.Length == 0) model.Phone = "010-0000-0000";
-                ShowDraft(model, s, false, "[테스트] ");
+                ShowDraft(model, s, "[테스트] ", null, null);
                 var r = Converter.RenderEmail(model, s.Conversion, placeholders: true);
                 ui.Info("예시 데이터로 초안을 띄웠습니다. (보내지 말고 닫으세요)\n\n" +
                         "실제 메일의 받는 사람: " + string.Join("; ", r.To) + "\n" +

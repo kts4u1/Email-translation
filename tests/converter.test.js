@@ -243,3 +243,38 @@ test('설정 병합: 목록은 합치고 값은 덮어쓴다', () => {
   assert.equal(s.dnLevelMap['2H'], '당일 2H');
   assert.equal(C.DEFAULT_SETTINGS.to, '', '기본값은 변하지 않아야 함');
 });
+
+test('주소록: 받는 사람·참조로 쓴 횟수와 마지막 날을 주소별(대소문자 무시)로 센다', () => {
+  const empty = {};
+  let book = C.recordAddresses(empty, 'ups-team@example.com; Lastname, Firstname', ['Hong, Gildong', 'scm-dl@example.com'], '2026-01-02');
+  assert.deepEqual(empty, {}, '원래 주소록은 바꾸지 않음');
+  book = C.recordAddresses(book, ['UPS-TEAM@example.com'], 'scm-dl@example.com; ups-team@example.com', '2026-01-05');
+  assert.deepEqual(book['ups-team@example.com'], { addr: 'ups-team@example.com', to: 2, cc: 1, last: '2026-01-05' });
+  assert.deepEqual(book['scm-dl@example.com'], { addr: 'scm-dl@example.com', to: 0, cc: 2, last: '2026-01-05' });
+  assert.deepEqual(book['lastname, firstname'], { addr: 'Lastname, Firstname', to: 1, cc: 0, last: '2026-01-02' });
+  assert.equal(Object.keys(book).length, 4);
+});
+
+test('주소록: 그 칸에 많이 쓴 주소부터, 이미 들어 있는 주소는 빼고 보여 준다', () => {
+  const book = {
+    a: { addr: 'a@x.com', to: 1, cc: 0, last: '2026-01-01' },
+    b: { addr: 'b@x.com', to: 3, cc: 0, last: '2026-01-01' },
+    c: { addr: 'c@x.com', to: 0, cc: 5, last: '2026-01-01' },
+    d: { addr: 'D@x.com', to: 1, cc: 0, last: '2026-02-01' },
+    e: { addr: 'e@x.com', to: 1, cc: 0, last: '2026-01-01' },
+  };
+  assert.deepEqual(C.suggestAddresses(book, 'to', []), ['b@x.com', 'D@x.com', 'a@x.com', 'e@x.com', 'c@x.com'],
+    '받는 사람 횟수 → 최근에 쓴 날 → 가나다·ABC 순, 참조로만 쓴 주소는 뒤에');
+  assert.deepEqual(C.suggestAddresses(book, 'cc', 'B@X.com; c@x.com', 2), ['D@x.com', 'a@x.com']);
+  assert.deepEqual(C.suggestAddresses(undefined, 'to', []), []);
+});
+
+test('기본으로 저장: 요청 엔지니어 주소는 {engineerEmail} 로 되돌린다', () => {
+  assert.equal(C.recipientsToTemplate(['Hong, Gildong', 'scm-dl@example.com'], 'hong, gildong', '{engineerEmail}; old@x.com'),
+    '{engineerEmail}; scm-dl@example.com');
+  // 엔지니어 주소를 몰라 칸에 없었으면 이전 기본값의 {engineerEmail} 자리를 그대로 둔다
+  assert.equal(C.recipientsToTemplate('scm-dl@example.com; new@x.com', '', '{engineerEmail}; scm-dl@example.com'),
+    '{engineerEmail}; scm-dl@example.com; new@x.com');
+  assert.equal(C.recipientsToTemplate('a@x.com', '', 'b@x.com'), 'a@x.com');
+  assert.equal(C.recipientsToTemplate([], 'Hong, Gildong', ''), '');
+});

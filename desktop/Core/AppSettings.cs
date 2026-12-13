@@ -21,6 +21,8 @@ namespace DnRequest
         public string MarkCategory = "DN 변환";
         /// <summary>이 시각이 되면 프로그램을 끝냄 (null: 직접 끌 때까지)</summary>
         public TimeSpan? StopAt;
+        /// <summary>보낸 적 있는 받는 사람·참조 ([AddressBook], 프로그램이 자동으로 적음)</summary>
+        public List<AddressEntry> AddressBook = new List<AddressEntry>();
         /// <summary>설정 파일을 읽다 생긴 문제 (잘못된 줄 등)</summary>
         public List<string> Warnings = new List<string>();
 
@@ -81,6 +83,10 @@ namespace DnRequest
             "MarkCategory = DN 변환",
             "; 이 시각이 되면 프로그램을 자동으로 끝냄 (예: 18:30). 비워 두면 직접 끌 때까지 실행",
             "StopAt =",
+            "",
+            "[AddressBook]",
+            "; 보낸 적 있는 받는 사람·참조 - 프로그램이 자동으로 적습니다. 입력 창에 자주 쓴 순서로 나옵니다.",
+            "; 주소 = 받는 사람으로 쓴 횟수, 참조로 쓴 횟수, 마지막으로 쓴 날. 목록에서 빼려면 그 줄을 지우세요.",
             "",
         });
 
@@ -149,6 +155,14 @@ namespace DnRequest
                         else if (k == "normalizelocation") c.NormalizeLocation = Bool(s, lineNo, value, true);
                         else if (k == "splittables") c.SplitTables = Bool(s, lineNo, value, false);
                         else Unknown(s, lineNo, key);
+                        break;
+                    case "addressbook":
+                        var nums = value.Split(',');
+                        int.TryParse(nums[0].Trim(), out int toCount);
+                        int ccCount = 0;
+                        if (nums.Length > 1) int.TryParse(nums[1].Trim(), out ccCount);
+                        s.AddressBook.RemoveAll(e => string.Equals(e.Addr, key, StringComparison.OrdinalIgnoreCase));
+                        s.AddressBook.Add(new AddressEntry { Addr = key, To = Math.Max(0, toCount), Cc = Math.Max(0, ccCount), Last = nums.Length > 2 ? nums[2].Trim() : "" });
                         break;
                     case "program":
                         if (k == "pollseconds") s.PollSeconds = Math.Max(3, Math.Min(600, Int(s, lineNo, value, 10)));
@@ -245,6 +259,88 @@ namespace DnRequest
         public static void WriteText(string path, string text)
         {
             File.WriteAllText(path, text, new UTF8Encoding(true));
+        }
+
+        /// <summary>[section] 의 key 값을 바꿈 (없으면 추가). 나머지 내용·설명은 그대로 둠</summary>
+        public static string SetValue(string text, string section, string key, string value)
+        {
+            var lines = Lines(text);
+            string entry = key + " = " + (value.Length > 0 && (value[0] == ' ' || value[value.Length - 1] == ' ') ? "\"" + value + "\"" : value);
+            int header = FindSection(lines, section);
+            if (header < 0)
+            {
+                AppendSection(lines, section, new[] { entry });
+                return string.Join("\r\n", lines);
+            }
+            int end = SectionEnd(lines, header);
+            for (int i = header + 1; i < end; i++)
+            {
+                string t = lines[i].Trim();
+                int eq = t.IndexOf('=');
+                if (t.StartsWith(";") || t.StartsWith("#") || eq <= 0) continue;
+                if (!t.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+                lines[i] = entry;
+                return string.Join("\r\n", lines);
+            }
+            lines.Insert(InsertPoint(lines, header, end), entry);
+            return string.Join("\r\n", lines);
+        }
+
+        /// <summary>[section] 의 값 줄을 모두 entries 로 바꿈 (설명 줄은 그대로 둠)</summary>
+        public static string SetSection(string text, string section, IEnumerable<string> entries)
+        {
+            var lines = Lines(text);
+            int header = FindSection(lines, section);
+            if (header < 0)
+            {
+                AppendSection(lines, section, entries);
+                return string.Join("\r\n", lines);
+            }
+            int end = SectionEnd(lines, header);
+            for (int i = end - 1; i > header; i--)
+            {
+                string t = lines[i].Trim();
+                if (t.Length > 0 && !t.StartsWith(";") && !t.StartsWith("#")) lines.RemoveAt(i);
+            }
+            end = SectionEnd(lines, header);
+            lines.InsertRange(InsertPoint(lines, header, end), entries);
+            return string.Join("\r\n", lines);
+        }
+
+        /// <summary>주소록 → [AddressBook] 줄 (자주 쓴 것부터)</summary>
+        public static IEnumerable<string> AddressBookLines(IEnumerable<AddressEntry> book)
+        {
+            return book.OrderByDescending(e => e.To + e.Cc).ThenBy(e => e.Addr.ToLowerInvariant(), StringComparer.Ordinal)
+                .Select(e => e.Addr + " = " + e.To + ", " + e.Cc + ", " + e.Last);
+        }
+
+        private static List<string> Lines(string text) => (text ?? "").Replace("\r\n", "\n").Split('\n').ToList();
+
+        private static int FindSection(List<string> lines, string section) =>
+            lines.FindIndex(l => l.Trim().Equals("[" + section + "]", StringComparison.OrdinalIgnoreCase));
+
+        private static int SectionEnd(List<string> lines, int header)
+        {
+            int end = header + 1;
+            while (end < lines.Count && !lines[end].Trim().StartsWith("[")) end++;
+            return end;
+        }
+
+        // 구역 끝의 빈 줄 앞
+        private static int InsertPoint(List<string> lines, int header, int end)
+        {
+            int insert = end;
+            while (insert > header + 1 && lines[insert - 1].Trim().Length == 0) insert--;
+            return insert;
+        }
+
+        private static void AppendSection(List<string> lines, string section, IEnumerable<string> entries)
+        {
+            while (lines.Count > 0 && lines[lines.Count - 1].Trim().Length == 0) lines.RemoveAt(lines.Count - 1);
+            lines.Add("");
+            lines.Add("[" + section + "]");
+            lines.AddRange(entries);
+            lines.Add("");
         }
 
         /// <summary>설정 파일의 [Engineers] 에 한 줄 추가 (나머지 내용·설명은 그대로 둠)</summary>

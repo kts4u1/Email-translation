@@ -26,6 +26,8 @@ Private Const PH_CASE As String = "_________"
 Private Const PH_PHONE As String = "010-____-____"
 
 Private Const FONT_CSS As String = "'맑은 고딕','Malgun Gothic',Arial,sans-serif"
+' 한글 글꼴까지 고정 (Word 는 한글 글꼴을 따로 정함. 안 하면 굴림 등으로 바뀜)
+Private Const FONT_KO As String = "'맑은 고딕'"
 
 ' 12NC(12자리 부품 번호) / 수량 표기 / "없음" 표기 / 휴대폰 번호
 Private Const NC_PATTERN As String = "(^|[^0-9])([0-9]{4})[ \-.]?([0-9]{3})[ \-.]?([0-9]{5})(?![0-9])"
@@ -824,15 +826,14 @@ End Function
 
 Private Function RenderHtml(ByVal m As Object) As String
     Dim vars As Object, rows As Object, dnRows As Object, orderRows As Object, r As Object
-    Dim out As String, p As String, intro As String, heading As String, note As String, i As Long
+    Dim out As String, intro As String, heading As String, note As String, i As Long
     Set vars = TemplateVars(m)
     Set rows = FinalRows(m)
-    p = "<p style=""margin:0 0 8px 0;font-family:" & FONT_CSS & ";font-size:10pt;"">"
     intro = FillTemplate(CFG_INTRO, vars)
     heading = FillTemplate(CFG_HEADING, vars)
-    out = "<div style=""font-family:" & FONT_CSS & ";font-size:10pt;"">"
-    If intro <> "" Then out = out & p & HtmlEscape(intro) & "</p>"
-    If heading <> "" Then out = out & p & MarkPlaceholders(HtmlEscape(heading)) & "</p>"
+    out = "<div style=""font-family:" & FONT_CSS & ";font-size:10pt;color:#000000;"">"
+    If intro <> "" Then out = out & Para(HtmlEscape(intro), "0 0 8px 0", False, "")
+    If heading <> "" Then out = out & Para(MarkPlaceholders(HtmlEscape(heading)), "0 0 8px 0", False, "")
     If CFG_SPLIT_TABLES Then
         Set dnRows = NewList()
         Set orderRows = NewList()
@@ -851,21 +852,22 @@ Private Function RenderHtml(ByVal m As Object) As String
         out = out & RenderTable(rows)
     End If
     note = CleanText(m("note"))
-    If note <> "" Then out = out & "<p style=""margin:10px 0 0 0;font-family:" & FONT_CSS & ";font-size:10pt;"">요청사항: " & Replace(HtmlEscape(note), vbLf, "<br>") & "</p>"
+    If note <> "" Then out = out & Para("요청사항: " & Replace(HtmlEscape(note), vbLf, "<br>"), "10px 0 0 0", False, "")
     RenderHtml = out & "</div>"
 End Function
 
 Private Function RenderTable(ByVal rows As Object) As String
     Dim keys As Variant, titles As Variant, green As Variant, i As Long, j As Long
-    Dim out As String, bg As String, r As Object, v As String
+    Dim out As String, bg As String, r As Object, v As String, extra As String
     keys = Array("type", "partNo", "desc", "qty", "wo", "dnLevel", "location", "receiver", "phone")
     titles = Array("Order/DN", "Part#", "Part Desc.", "Qty", "Work order", "DN Level", "보내는곳", "받는사람", "연락처")
     green = Array(True, False, False, False, True, True, False, False, False)
-    out = "<table border=""1"" cellspacing=""0"" cellpadding=""0"" style=""border-collapse:collapse;border:1px solid #000000;font-family:" & FONT_CSS & ";font-size:10pt;""><tr>"
+    out = "<table class=""MsoNormalTable"" border=""1"" cellspacing=""0"" cellpadding=""0"" style=""border-collapse:collapse;border:1px solid #000000;""><tr>"
     For j = 0 To UBound(keys)
         bg = "#203864"
         If green(j) Then bg = "#548235"
-        out = out & "<th bgcolor=""" & bg & """ style=""" & CellStyle() & "background:" & bg & ";color:#FFFFFF;font-weight:bold;white-space:nowrap;"">" & HtmlEscape(CStr(titles(j))) & "</th>"
+        out = out & "<th bgcolor=""" & bg & """ nowrap style=""" & CellStyle() & "background:" & bg & ";white-space:nowrap;"">" & _
+            Para(HtmlEscape(CStr(titles(j))), "0", True, "color:#FFFFFF;font-weight:bold;") & "</th>"
     Next
     out = out & "</tr>"
     For i = 0 To rows.Count - 1
@@ -875,9 +877,10 @@ Private Function RenderTable(ByVal rows As Object) As String
             bg = "#DDEBF7"
             If green(j) Then bg = "#E2EFDA"
             v = r(keys(j))
-            out = out & "<td bgcolor=""" & bg & """ style=""" & CellStyle() & "background:" & bg & ";"
-            If keys(j) = "location" Then out = out & "font-weight:bold;"
-            out = out & """>" & MarkPlaceholders(HtmlEscape(v)) & "</td>"
+            extra = "color:#000000;"
+            If keys(j) = "location" Then extra = extra & "font-weight:bold;"
+            out = out & "<td bgcolor=""" & bg & """ style=""" & CellStyle() & "background:" & bg & ";"">" & _
+                Para(MarkPlaceholders(HtmlEscape(v)), "0", True, extra) & "</td>"
         Next
         out = out & "</tr>"
     Next
@@ -885,7 +888,21 @@ Private Function RenderTable(ByVal rows As Object) As String
 End Function
 
 Private Function CellStyle() As String
-    CellStyle = "border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-size:10pt;font-family:" & FONT_CSS & ";"
+    CellStyle = "border:1px solid #000000;padding:4px 10px;vertical-align:middle;"
+End Function
+
+' 단락 하나. Outlook 메일 편집기(Word)에 넣어도 모양이 바뀌지 않도록 Word 방식으로 적는다:
+' 글자는 <p class="MsoNormal"><span> 안에, 글꼴은 한글용(mso-fareast-font-family)까지 지정, 줄 간격 1줄
+' <o:p></o:p> 는 단락 기호에도 같은 글자 크기를 주는 Word 표기 (없으면 줄 높이가 메일 기본 크기로 커짐)
+Private Function Para(ByVal content As String, ByVal margin As String, ByVal center As Boolean, ByVal extra As String) As String
+    Dim out As String
+    out = "<p class=""MsoNormal"""
+    If center Then out = out & " align=""center"""
+    out = out & " style=""margin:" & margin & ";line-height:normal;"
+    If center Then out = out & "text-align:center;"
+    out = out & """><span style=""font-size:10.0pt;font-family:" & FONT_CSS & ";mso-ascii-font-family:" & FONT_KO & _
+        ";mso-fareast-font-family:" & FONT_KO & ";mso-hansi-font-family:" & FONT_KO & ";mso-bidi-font-family:" & FONT_KO & ";"
+    Para = out & extra & """>" & content & "<o:p></o:p></span></p>"
 End Function
 
 ' 빈칸 표시를 노란색으로

@@ -204,7 +204,7 @@ test('원본에 없는 값은 빈칸(____)으로 노랗게 표시한다', () => 
   assert.equal(m.call('RenderSubject', model), '[DN Request] WO-________ + 한빛대병원 + _________');
   const html = m.call('RenderHtml', model);
   const mark = (s) => '<span style="background:#FFFF00">' + s + '</span>';
-  assert.ok(html.includes('>MR ' + mark('_________') + '</p>'));
+  assert.ok(html.includes('>MR ' + mark('_________') + '<o:p></o:p></span></p>'));
   assert.equal(html.split(mark('WO-________')).length - 1, 2, 'Work order 칸 2개');
   assert.equal(html.split(mark('010-____-____')).length - 1, 2, '연락처 칸 2개');
   assert.deepEqual(plain(m.call('RenderRecipients', '{engineerEmail}', model)), [], '모르는 엔지니어 메일은 비움');
@@ -274,12 +274,12 @@ test('목록에 없는 엔지니어: 휴대폰을 물어보고 기억해서 다�
   o.newMail(requestMail(o, { exchangeAddress: '' , SenderEmailAddress: 'gildong.hong@example.com' }));
   assert.equal(o.prompts.length, 3);
   assert.match(o.prompts[2], /홍길동 님의 휴대폰/);
-  assert.ok(o.drafts[0].HTMLBody.includes('>010-1234-5678</td>'));
+  assert.ok(o.drafts[0].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[0].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], '참조: 요청 메일을 보낸 사람');
 
   o.newMail(requestMail(o));
   assert.equal(o.prompts.length, 5, '두 번째 메일은 휴대폰을 묻지 않음');
-  assert.ok(o.drafts[1].HTMLBody.includes('>010-1234-5678</td>'));
+  assert.ok(o.drafts[1].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[1].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], 'Exchange 사용자 주소');
 });
 
@@ -367,8 +367,8 @@ test('설치 확인(SelfTest): 받는 사람 없이 예시 초안을 띄우고, 
   const d = o.drafts[0];
   assert.equal(d.Subject, '[테스트] [DN Request] WO-10000001 + 한빛대병원 + 800000001');
   assert.equal(d.Recipients.Count, 0);
-  assert.ok(d.HTMLBody.includes('>한빛대병원 7동 1층 MRI실 (입고시 요청)</td>'));
-  assert.ok(d.HTMLBody.includes('>010-0000-0000</td>'));
+  assert.ok(d.HTMLBody.includes('>한빛대병원 7동 1층 MRI실 (입고시 요청)<o:p></o:p></span></p></td>'));
+  assert.ok(d.HTMLBody.includes('>010-0000-0000<o:p></o:p></span></p></td>'));
   assert.match(o.messages[0].prompt, /실제 메일의 받는 사람: ups-team@example\.com; Lastname, Firstname\n실제 메일의 참조: Hong, Gildong; scm-dl@example\.com$/);
 });
 

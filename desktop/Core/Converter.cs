@@ -690,8 +690,21 @@ namespace DnRequest
         private static readonly string[] ColumnKeys = { "type", "partNo", "desc", "qty", "wo", "dnLevel", "location", "receiver", "phone" };
         private static readonly string[] ColumnTitles = { "Order/DN", "Part#", "Part Desc.", "Qty", "Work order", "DN Level", "보내는곳", "받는사람", "연락처" };
         private static readonly bool[] ColumnGreen = { true, false, false, false, true, true, false, false, false };
+        // Outlook 메일 편집기(Word)에 넣어도 모양이 바뀌지 않도록 Word 방식으로 적는다 (converter.js 와 같음):
+        // 글자는 <p class="MsoNormal"><span> 안에, 글꼴은 한글용(mso-fareast-font-family)까지 지정, 줄 간격 1줄, 머리글은 nowrap 속성,
+        // <o:p></o:p> 로 단락 기호에도 같은 글자 크기 (없으면 줄 높이가 메일 기본 크기로 커짐)
         private const string Font = "'맑은 고딕','Malgun Gothic',Arial,sans-serif";
-        private const string CellStyle = "border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-size:10pt;font-family:" + Font + ";";
+        private const string FontKo = "'맑은 고딕'";
+        private const string Run = "font-size:10.0pt;font-family:" + Font + ";mso-ascii-font-family:" + FontKo + ";mso-fareast-font-family:" + FontKo +
+            ";mso-hansi-font-family:" + FontKo + ";mso-bidi-font-family:" + FontKo + ";";
+        private const string CellStyle = "border:1px solid #000000;padding:4px 10px;vertical-align:middle;";
+
+        /// <summary>단락 하나: margin = 단락 간격, extra = 글자 서식(색·굵게)</summary>
+        private static string Para(string content, string margin, bool center, string extra = "")
+        {
+            return "<p class=\"MsoNormal\"" + (center ? " align=\"center\"" : "") + " style=\"margin:" + margin + ";line-height:normal;" +
+                   (center ? "text-align:center;" : "") + "\"><span style=\"" + Run + extra + "\">" + content + "<o:p></o:p></span></p>";
+        }
 
         public static List<string> SplitRecipients(string s)
         {
@@ -709,13 +722,13 @@ namespace DnRequest
         private static string RenderTable(List<RenderedRow> rows, Func<string, string> cell)
         {
             var sb = new StringBuilder();
-            sb.Append("<table border=\"1\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;border:1px solid #000000;font-family:").Append(Font).Append(";font-size:10pt;\">");
+            sb.Append("<table class=\"MsoNormalTable\" border=\"1\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;border:1px solid #000000;\">");
             sb.Append("<tr>");
             for (int j = 0; j < ColumnKeys.Length; j++)
             {
                 string bg = ColumnGreen[j] ? "#548235" : "#203864";
-                sb.Append("<th bgcolor=\"").Append(bg).Append("\" style=\"").Append(CellStyle).Append("background:").Append(bg)
-                  .Append(";color:#FFFFFF;font-weight:bold;white-space:nowrap;\">").Append(EscapeHtml(ColumnTitles[j])).Append("</th>");
+                sb.Append("<th bgcolor=\"").Append(bg).Append("\" nowrap style=\"").Append(CellStyle).Append("background:").Append(bg)
+                  .Append(";white-space:nowrap;\">").Append(Para(EscapeHtml(ColumnTitles[j]), "0", true, "color:#FFFFFF;font-weight:bold;")).Append("</th>");
             }
             sb.Append("</tr>");
             foreach (var r in rows)
@@ -724,8 +737,9 @@ namespace DnRequest
                 for (int j = 0; j < ColumnKeys.Length; j++)
                 {
                     string bg = ColumnGreen[j] ? "#E2EFDA" : "#DDEBF7";
-                    sb.Append("<td bgcolor=\"").Append(bg).Append("\" style=\"").Append(CellStyle).Append("background:").Append(bg).Append(';')
-                      .Append(ColumnKeys[j] == "location" ? "font-weight:bold;" : "").Append("\">").Append(cell(r.Get(ColumnKeys[j]))).Append("</td>");
+                    string extra = "color:#000000;" + (ColumnKeys[j] == "location" ? "font-weight:bold;" : "");
+                    sb.Append("<td bgcolor=\"").Append(bg).Append("\" style=\"").Append(CellStyle).Append("background:").Append(bg).Append(";\">")
+                      .Append(Para(cell(r.Get(ColumnKeys[j])), "0", true, extra)).Append("</td>");
                 }
                 sb.Append("</tr>");
             }
@@ -785,13 +799,12 @@ namespace DnRequest
             string note = CleanText(m.Note);
 
             Func<string, string> cell = v => placeholders ? MarkPlaceholders(EscapeHtml(v)) : EscapeHtml(v);
-            string p = "<p style=\"margin:0 0 8px 0;font-family:" + Font + ";font-size:10pt;\">";
-            var html = new StringBuilder("<div style=\"font-family:" + Font + ";font-size:10pt;\">");
-            if (intro.Length > 0) html.Append(p).Append(EscapeHtml(intro)).Append("</p>");
-            if (outp.Heading.Length > 0) html.Append(p).Append(cell(outp.Heading)).Append("</p>");
+            var html = new StringBuilder("<div style=\"font-family:" + Font + ";font-size:10pt;color:#000000;\">");
+            if (intro.Length > 0) html.Append(Para(EscapeHtml(intro), "0 0 8px 0", false));
+            if (outp.Heading.Length > 0) html.Append(Para(cell(outp.Heading), "0 0 8px 0", false));
             html.Append(string.Join("<br>", groups.Select(g => RenderTable(g, cell))));
             if (note.Length > 0)
-                html.Append("<p style=\"margin:10px 0 0 0;font-family:").Append(Font).Append(";font-size:10pt;\">요청사항: ").Append(EscapeHtml(note).Replace("\n", "<br>")).Append("</p>");
+                html.Append(Para("요청사항: " + EscapeHtml(note).Replace("\n", "<br>"), "10px 0 0 0", false));
             html.Append("</div>");
             outp.Html = html.ToString();
             return outp;

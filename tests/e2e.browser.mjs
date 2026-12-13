@@ -88,6 +88,10 @@ try {
   });
   assert.ok(clip['text/html'].includes('<table'), 'HTML 표 복사');
   assert.ok(clip['text/html'].includes('background:#548235'), '머리글 색 유지');
+  // Outlook(Word) 에 붙여 넣을 때 필요한 표기가 클립보드에 그대로 들어가는지 (한글 글꼴 고정, 단락 기호 크기, 머리글 줄바꿈 방지)
+  assert.ok(clip['text/html'].includes("mso-fareast-font-family:'맑은 고딕'"), '한글 글꼴 지정 유지');
+  assert.ok(clip['text/html'].includes('<p class="MsoNormal"') && clip['text/html'].includes('<o:p></o:p>'), 'Word 단락 표기 유지');
+  assert.ok(/<th[^>]* nowrap/.test(clip['text/html']), '머리글 nowrap 유지');
   assert.ok(clip['text/plain'].startsWith('MR 800000001\nOrder/DN\tPart#'), '텍스트 대체본');
 
   // 5) .eml 저장: Outlook 에서 '보내기 전 메일'로 열리는 형식

@@ -63,7 +63,8 @@
   .meta .k { color: var(--muted); font-size: 12px; }
   .meta .v { border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; background: #fafbfd; min-height: 32px; word-break: break-all; }
   .meta .v.empty { color: #a3a9b8; }
-  #pvBody { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; background: #fff; }
+  /* 미리보기는 페이지 글꼴·줄 간격을 물려받지 않게 (Outlook 에 붙여 넣었을 때와 같게) */
+  #pvBody { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; background: #fff; color: #000; font: 10pt/normal "맑은 고딕", "Malgun Gothic", sans-serif; }
   ul.warnings { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
   ul.warnings li { padding: 6px 10px; border-radius: 6px; font-size: 13px; }
   ul.warnings li.error { background: var(--err-l); color: var(--err); }

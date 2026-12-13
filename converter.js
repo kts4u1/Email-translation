@@ -536,8 +536,23 @@
     green: { head: '#548235', body: '#E2EFDA' },
     navy: { head: '#203864', body: '#DDEBF7' },
   };
+  // Outlook 메일 편집기(Word)에 붙여 넣어도 모양이 바뀌지 않도록 Word 가 쓰는 방식으로 적는다.
+  //  - 글자는 모두 <p class="MsoNormal"><span> 안에 두고 글꼴·크기를 span 에 지정 (Word 의 기본 단락 서식·"표준(웹)" 스타일 대신)
+  //  - 한글은 Word 에서 따로 정하는 글꼴(mso-fareast-font-family)까지 맑은 고딕으로 고정 (안 하면 굴림 등으로 바뀜)
+  //  - 줄 간격은 1줄(line-height:normal), 단락 간격은 margin 으로 직접 지정
+  //  - <o:p></o:p>: 단락 기호에도 같은 글자 크기를 주는 Word 표기 (없으면 메일 기본 크기로 줄 높이가 커짐). 브라우저는 무시
+  //  - 머리글 줄바꿈 방지는 nowrap 속성 (Word 는 CSS white-space 를 무시)
   const FONT = "'맑은 고딕','Malgun Gothic',Arial,sans-serif";
-  const CELL = 'border:1px solid #000000;padding:4px 10px;text-align:center;vertical-align:middle;font-size:10pt;font-family:' + FONT + ';';
+  const FONT_KO = "'맑은 고딕'";
+  const RUN = 'font-size:10.0pt;font-family:' + FONT + ';mso-ascii-font-family:' + FONT_KO + ';mso-fareast-font-family:' + FONT_KO +
+    ';mso-hansi-font-family:' + FONT_KO + ';mso-bidi-font-family:' + FONT_KO + ';';
+  const CELL = 'border:1px solid #000000;padding:4px 10px;vertical-align:middle;';
+
+  // 단락 하나: margin = 단락 위·오른쪽·아래·왼쪽 간격, extra = 글자 서식(색·굵게)
+  function para(content, margin, center, extra) {
+    return '<p class="MsoNormal"' + (center ? ' align="center"' : '') + ' style="margin:' + margin + ';line-height:normal;' +
+      (center ? 'text-align:center;' : '') + '"><span style="' + RUN + (extra || '') + '">' + content + '<o:p></o:p></span></p>';
+  }
 
   function splitRecipients(s) {
     const seen = new Set();
@@ -554,15 +569,17 @@
   function renderTableHtml(rows) {
     const head = COLUMNS.map((c) => {
       const bg = PALETTE[c.group].head;
-      return '<th bgcolor="' + bg + '" style="' + CELL + 'background:' + bg + ';color:#FFFFFF;font-weight:bold;white-space:nowrap;">' + escapeHtml(c.title) + '</th>';
+      return '<th bgcolor="' + bg + '" nowrap style="' + CELL + 'background:' + bg + ';white-space:nowrap;">' +
+        para(escapeHtml(c.title), '0', true, 'color:#FFFFFF;font-weight:bold;') + '</th>';
     }).join('');
     const body = rows.map((r) =>
       '<tr>' + COLUMNS.map((c) => {
         const bg = PALETTE[c.group].body;
-        return '<td bgcolor="' + bg + '" style="' + CELL + 'background:' + bg + ';' + (c.bold ? 'font-weight:bold;' : '') + '">' + escapeHtml(r[c.key]) + '</td>';
+        return '<td bgcolor="' + bg + '" style="' + CELL + 'background:' + bg + ';">' +
+          para(escapeHtml(r[c.key]), '0', true, 'color:#000000;' + (c.bold ? 'font-weight:bold;' : '')) + '</td>';
       }).join('') + '</tr>'
     ).join('');
-    return '<table border="1" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #000000;font-family:' + FONT + ';font-size:10pt;">' +
+    return '<table class="MsoNormalTable" border="1" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #000000;">' +
       '<tr>' + head + '</tr>' + body + '</table>';
   }
 
@@ -606,12 +623,11 @@
       : [rows];
     const note = cleanText(m.note);
 
-    const P = '<p style="margin:0 0 8px 0;font-family:' + FONT + ';font-size:10pt;">';
-    let html = '<div style="font-family:' + FONT + ';font-size:10pt;">';
-    if (intro) html += P + escapeHtml(intro) + '</p>';
-    if (heading) html += P + escapeHtml(heading) + '</p>';
+    let html = '<div style="font-family:' + FONT + ';font-size:10pt;color:#000000;">';
+    if (intro) html += para(escapeHtml(intro), '0 0 8px 0');
+    if (heading) html += para(escapeHtml(heading), '0 0 8px 0');
     html += groups.map(renderTableHtml).join('<br>');
-    if (note) html += '<p style="margin:10px 0 0 0;font-family:' + FONT + ';font-size:10pt;">요청사항: ' + escapeHtml(note).replace(/\n/g, '<br>') + '</p>';
+    if (note) html += para('요청사항: ' + escapeHtml(note).replace(/\n/g, '<br>'), '10px 0 0 0');
     html += '</div>';
 
     const text = [intro, heading].filter(Boolean)
@@ -696,7 +712,8 @@
   }
 
   function buildEml(rendered) {
-    const doc = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + rendered.html + '</body></html>';
+    // xmlns:o: 본문의 <o:p> (Word 단락 표기) 이름공간
+    const doc = '<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"></head><body>' + rendered.html + '</body></html>';
     const headers = ['X-Unsent: 1'];
     if (rendered.to && rendered.to.length) headers.push('To: ' + rendered.to.map(formatAddress).join(',\r\n '));
     if (rendered.cc && rendered.cc.length) headers.push('Cc: ' + rendered.cc.map(formatAddress).join(',\r\n '));

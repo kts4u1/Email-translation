@@ -57,7 +57,7 @@ test('DN Request 양식으로 변환한다 (제목·본문 첫 줄·표 9개 칸
   assert.deepEqual(out.warnings, []);
   assert.equal(out.text.split('\n')[1], 'Order/DN\tPart#\tPart Desc.\tQty\tWork order\tDN Level\t보내는곳\t받는사람\t연락처');
   for (const title of ['Order/DN', 'Part#', 'Part Desc.', 'Qty', 'Work order', 'DN Level', '보내는곳', '받는사람', '연락처']) {
-    assert.ok(out.html.includes('>' + C.escapeHtml(title) + '</th>'), title);
+    assert.ok(out.html.includes('>' + C.escapeHtml(title) + '<o:p></o:p></span></p></th>'), title);
   }
 });
 
@@ -163,6 +163,44 @@ test('DN / Order 표 분리 옵션', () => {
   const out = C.renderEmail(model, Object.assign({}, SETTINGS, { splitTables: true }));
   assert.equal((out.html.match(/<table/g) || []).length, 2);
   assert.equal((C.renderEmail(model, SETTINGS).html.match(/<table/g) || []).length, 1);
+});
+
+test('Outlook(Word) 에 붙여 넣어도 글꼴·간격이 바뀌지 않는 형태로 만든다', () => {
+  // Outlook 메일 편집기는 Word 라서, 서식을 직접 붙이지 않은 글자는 Word 기본 서식(한국어 Office 의 붙여넣기 스타일은 굴림)을 따른다.
+  // 그래서 모든 글자가 <p class="MsoNormal" 간격·줄 간격 지정><span 글꼴·크기·한글 글꼴 지정> 안에 있어야 한다.
+  const { model } = convertSample({ note: '빠른 배송\n부탁드립니다' });
+  const settings = Object.assign({}, SETTINGS, { intro: '안녕하세요', splitTables: true });
+  const html = C.renderEmail(model, settings).html;
+  const stack = [];
+  let texts = 0;
+  for (const m of html.matchAll(/<(\/?)([a-zA-Z][\w:]*)([^>]*)>|([^<]+)/g)) {
+    if (m[4] !== undefined) {
+      const text = C.cleanText(m[4]);
+      if (!text) continue;
+      texts++;
+      const span = stack.filter((e) => e.tag === 'span').map((e) => e.attrs).join(' ');
+      const para = stack.find((e) => e.tag === 'p');
+      assert.ok(para && /class="MsoNormal"/.test(para.attrs) && /margin:[^;"]+;line-height:normal;/.test(para.attrs), '단락 서식: ' + text);
+      for (const need of ['font-size:10.0pt', "font-family:'맑은 고딕'", "mso-ascii-font-family:'맑은 고딕'", "mso-fareast-font-family:'맑은 고딕'", "mso-hansi-font-family:'맑은 고딕'"]) {
+        assert.ok(span.includes(need), need + ': ' + text);
+      }
+      assert.ok(!stack.some((e) => e.tag === 'td' || e.tag === 'th') || /text-align:center/.test(para.attrs), '표 안은 가운데 정렬: ' + text);
+      continue;
+    }
+    const [, close, tag, attrs] = m;
+    const t = tag.toLowerCase();
+    if (t === 'br') continue;
+    if (close) {
+      assert.equal(stack.pop().tag, t, '태그 짝: ' + t);
+    } else {
+      if (t === 'th') assert.match(attrs, /\snowrap\s/, '머리글 줄바꿈 방지 (Word 는 nowrap 속성만 따름)');
+      if (t === 'p') assert.match(attrs, /class="MsoNormal"/);
+      stack.push({ tag: t, attrs });
+    }
+  }
+  assert.equal(stack.length, 0);
+  assert.equal(texts, 1 + 1 + 9 * 2 + 9 * 2 + 2, '인사말 + 첫 줄 + 머리글·행 (표 2개) + 요청사항 2줄');
+  assert.ok(html.includes('<o:p></o:p></span></p>'), '단락 기호 크기 (Word 표기)');
 });
 
 test('값의 HTML 특수문자는 이스케이프한다', () => {

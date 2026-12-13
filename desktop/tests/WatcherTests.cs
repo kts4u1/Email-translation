@@ -463,6 +463,91 @@ namespace DnRequest.Tests
                 }
             });
 
+            Case("받는 사람·참조: 기본값을 넣어 묻고, 고친 주소로 초안을 띄우고 주소록에 기록", () =>
+            {
+                var o = Started();
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", CaseNo = "1", To = "ups-team@example.com; new-ups@example.com;", Cc = "Hong, Gildong; scm-dl@example.com; Park, Younghee" });
+                Request(o);
+                o.Tick();
+                var a = o.Asked[0];
+                Eq("ups-team@example.com; Lastname, Firstname", a.To, "처음에 넣어 둔 받는 사람 (설정 기본값)");
+                Eq("Hong, Gildong; scm-dl@example.com", a.Cc, "처음에 넣어 둔 참조 ({engineerEmail} 은 실제 엔지니어로)");
+                Eq(0, a.ToSuggestions.Count, "주소록이 비어 있음");
+                var d = o.App.Drafts[0];
+                Seq(new[] { "ups-team@example.com", "new-ups@example.com" }, d.To, "고친 받는 사람");
+                Seq(new[] { "Hong, Gildong", "scm-dl@example.com", "Park, Younghee" }, d.Cc, "고친 참조");
+                Eq(1, o.Recorded, "주소록 기록");
+                Eq(0, o.SavedDefaults.Count, "기본값은 그대로");
+
+                o.Answers.Enqueue(new AskAnswer());
+                Request(o);
+                o.Tick();
+                var b = o.Asked[1];
+                Eq("ups-team@example.com; Lastname, Firstname", b.To, "다음 메일도 기본값으로 시작");
+                Seq(new[] { "new-ups@example.com", "ups-team@example.com", "Hong, Gildong" }, b.ToSuggestions.Take(3), "받는 사람으로 쓴 주소 먼저 (같은 횟수면 가나다순), 그다음 참조로만 쓴 주소");
+                Check(!b.ToSuggestions.Contains("Lastname, Firstname"), "지운 기본 주소는 아직 주소록에 없음");
+                Eq("Hong, Gildong", b.CcSuggestions[0], "참조로 많이 쓴 순서");
+                Check(b.ToSuggestions.Contains("Park, Younghee"), "참조로만 쓴 주소도 뒤쪽에 나옴");
+                Seq(new[] { "ups-team@example.com", "Lastname, Firstname" }, o.App.Drafts[1].To, "답에 주소가 없으면 기본값");
+                Eq("ups-team@example.com", AddressBook.Suggest(o.Settings.AddressBook, "to", null)[0], "두 번 쓴 주소가 맨 앞");
+                var ups = o.Settings.AddressBook.Single(e => e.Addr == "ups-team@example.com");
+                Eq(2, ups.To, "횟수");
+                Eq("2026-12-14", ups.Last, "마지막으로 쓴 날");
+            });
+
+            Case("받는 사람·참조를 기본으로 저장: 엔지니어 주소는 {engineerEmail} 로 되돌려 저장", () =>
+            {
+                var o = Started();
+                o.Answers.Enqueue(new AskAnswer { To = "ups-team@example.com", Cc = "Hong, Gildong; scm-dl@example.com; Park, Younghee", SaveAsDefault = true });
+                Request(o);
+                o.Tick();
+                Seq(new[] { "ups-team@example.com / {engineerEmail}; scm-dl@example.com; Park, Younghee" }, o.SavedDefaults, "저장한 기본값");
+                Seq(new[] { "ups-team@example.com" }, o.App.Drafts[0].To, "이번 초안");
+
+                o.Answers.Enqueue(new AskAnswer { Phone = "010-1111-2222" });
+                Request(o, rows: WithEngineer("김철수"), edit: m => m.Sender = new FakeAddressEntry { Smtp = "cheolsu.kim@example.com" });
+                o.Tick();
+                Eq("ups-team@example.com", o.Asked[1].To, "다음 메일은 새 기본값으로 시작");
+                Eq("cheolsu.kim@example.com; scm-dl@example.com; Park, Younghee", o.Asked[1].Cc, "{engineerEmail} 자리에 이번 엔지니어");
+            });
+
+            Case("입력 창을 쓰지 않는 설정에서도 기본 받는 사람으로 초안을 띄우고 주소록에 기록", () =>
+            {
+                var o = Started(Settings(s => s.AskNumbers = false));
+                Request(o);
+                o.Tick();
+                Seq(new[] { "ups-team@example.com", "Lastname, Firstname" }, o.App.Drafts[0].To, "받는 사람");
+                Eq(1, o.Recorded, "주소록 기록");
+                Eq(4, o.Settings.AddressBook.Count, "받는 사람 2 + 참조 2");
+            });
+
+            Case("설정 파일: 주소록 읽기·쓰기, 값 하나만 바꾸기 (나머지·설명은 그대로)", () =>
+            {
+                string text = AppSettings.DefaultText;
+                var book = new List<AddressEntry>();
+                AddressBook.Record(book, new[] { "ups-team@example.com", "Lastname, Firstname" }, new[] { "scm-dl@example.com" }, "2026-12-01");
+                AddressBook.Record(book, new[] { "ups-team@example.com" }, new string[0], "2026-12-02");
+                string withBook = AppSettings.SetSection(text, "AddressBook", AppSettings.AddressBookLines(book));
+                var s = AppSettings.Parse(withBook);
+                Eq(0, s.Warnings.Count, "경고: " + string.Join(", ", s.Warnings));
+                Seq(new[] { "ups-team@example.com|2|0|2026-12-02", "Lastname, Firstname|1|0|2026-12-01", "scm-dl@example.com|0|1|2026-12-01" },
+                    s.AddressBook.Select(e => e.Addr + "|" + e.To + "|" + e.Cc + "|" + e.Last), "주소록 (자주 쓴 것부터)");
+                Check(withBook.Contains("; 주소 = 받는 사람으로 쓴 횟수"), "설명 줄 유지");
+                string again = AppSettings.SetSection(withBook, "AddressBook", new[] { "x@example.com = 1, 0, 2026-12-03" });
+                Seq(new[] { "x@example.com" }, AppSettings.Parse(again).AddressBook.Select(e => e.Addr), "구역 내용 바꾸기");
+                Eq(withBook.Split('\n').Length - 2, again.Split('\n').Length, "줄 수 (3줄 → 1줄)");
+
+                string to = AppSettings.SetValue(withBook, "Mail", "To", "a@example.com; B, C");
+                Eq("a@example.com; B, C", AppSettings.Parse(to).Conversion.To, "To 바꾸기");
+                Eq(withBook.Replace("\r\nTo =\r\n", "\r\nTo = a@example.com; B, C\r\n"), to, "To 줄만 바뀜");
+                string cc = AppSettings.SetValue(to, "Mail", "Cc", "{engineerEmail}; d@example.com");
+                Eq("{engineerEmail}; d@example.com", AppSettings.Parse(cc).Conversion.Cc, "Cc 바꾸기");
+                Eq("[Mail]\r\nTo = x\r\nCc = y\r\n", AppSettings.SetValue("[Mail]\r\nTo = x\r\n", "Mail", "Cc", "y"), "없는 키는 구역 끝에 추가");
+                Eq("[Rules]\r\nA = 1\r\n\r\n[Mail]\r\nTo = y\r\n", AppSettings.SetValue("[Rules]\r\nA = 1\r\n", "Mail", "To", "y"), "없는 구역은 끝에 만듦");
+                Eq(" 앞 공백", AppSettings.Parse(AppSettings.SetValue("[Rules]", "Rules", "OrderLocationSuffix", " 앞 공백")).Conversion.OrderLocationSuffix, "앞뒤 공백은 따옴표로");
+                Eq("[Mail]\r\n; To = 예시\r\nTo = z", AppSettings.SetValue("[Mail]\r\n; To = 예시\r\nTo = x", "Mail", "To", "z"), "설명 줄은 건드리지 않음");
+            });
+
             Console.WriteLine();
             Console.WriteLine("# pass " + passed);
             Console.WriteLine("# fail " + failedCases);

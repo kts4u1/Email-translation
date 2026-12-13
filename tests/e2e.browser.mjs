@@ -2,6 +2,7 @@
 //   - Outlook 처럼 HTML 이 담긴 붙여넣기 → 인식 → 추가 입력 → 미리보기
 //   - 설정 저장 → 엔지니어 연락처 자동 채움
 //   - "본문 복사" 결과가 서식(HTML 표) 그대로 클립보드에 들어가는지
+//   - 받는 사람·참조: 기본값으로 시작, 보낸 주소 기억(자주 쓴 순서), 기본으로 저장
 // SCREENSHOT=경로 를 주면 결과 화면을 저장한다.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
@@ -68,8 +69,10 @@ try {
   assert.equal(await page.inputValue('#f_wo'), 'WO-10000001', '설정 저장 후에도 입력값 유지');
 
   assert.equal(await page.textContent('#pvSubject'), '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
-  assert.equal(await page.textContent('#pvTo'), 'ups-team@example.com; Lastname, Firstname');
-  assert.equal(await page.textContent('#pvCc'), 'Hong, Gildong; scm-dl@example.com');
+  assert.equal(await page.inputValue('#pvTo'), 'ups-team@example.com; Lastname, Firstname');
+  assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com');
+  assert.ok(await page.isVisible('#toChips'), '주소록이 비어 있을 때 안내');
+  assert.match(await page.textContent('#toChips'), /자동으로 기억/);
   const cells = await page.$$eval('#pvBody tr', (trs) => trs.map((tr) => [...tr.cells].map((c) => c.textContent)));
   assert.deepEqual(cells, [
     ['Order/DN', 'Part#', 'Part Desc.', 'Qty', 'Work order', 'DN Level', '보내는곳', '받는사람', '연락처'],
@@ -110,6 +113,55 @@ try {
   assert.equal(await page.inputValue('#partsBody tr:nth-child(2) input[data-k="dnLevel"]'), '명일 NDAM');
   assert.equal(await page.inputValue('#partsBody tr:nth-child(2) input[data-k="location"]'), '한빛대병원 7동 1층 MRI실');
   await page.selectOption('#partsBody tr:nth-child(2) select', 'Order');
+
+  // 8) 받는 사람·참조: 보낸 주소를 기억해 자주 쓴 순서로 보여 주고, 기본으로 저장하면 다음부터 처음에 들어간다
+  const book = () => page.evaluate(() => JSON.parse(localStorage.getItem('dnRequestConverter.addressBook.v1') || '{}'));
+  const chips = (id) => page.$$eval(`#${id} button.add`, (bs) => bs.map((b) => b.dataset.addr));
+  let b = await book();
+  assert.deepEqual(Object.values(b).map((e) => [e.addr, e.to, e.cc]).sort(), [
+    ['Hong, Gildong', 0, 1], ['Lastname, Firstname', 1, 0], ['scm-dl@example.com', 0, 1], ['ups-team@example.com', 1, 0],
+  ], '본문 복사 때 한 번 기록, 같은 메일의 .eml 저장은 다시 세지 않음');
+  assert.equal(await page.isVisible('#toChips'), false, '모두 칸에 들어 있으면 버튼 없음');
+  assert.equal(await page.inputValue('#pvTo'), 'ups-team@example.com; Lastname, Firstname', '새로고침 뒤에도 기본값으로 시작');
+
+  await page.fill('#pvCc', 'Hong, Gildong; scm-dl@example.com; new-person@example.com');
+  await page.press('#pvCc', 'Tab');
+  assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com; new-person@example.com');
+  assert.equal(await page.textContent('#rcptNote'), '이번 메일만 바뀝니다.');
+  await Promise.all([page.waitForEvent('download'), page.click('#btnEml')]);
+  b = await book();
+  assert.deepEqual([b['new-person@example.com'].cc, b['ups-team@example.com'].to, b['hong, gildong'].cc], [1, 2, 2], '바뀐 받는 사람·참조로 다시 기록');
+
+  await page.click('#btnResetRcpt');
+  assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com', '기본값으로 되돌리기');
+  assert.deepEqual(await chips('ccChips'), ['new-person@example.com']);
+  await page.click('#ccChips button.add');
+  assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com; new-person@example.com', '누르면 칸에 추가');
+  assert.deepEqual(await chips('ccChips'), [], '추가한 주소는 버튼에서 빠짐');
+
+  // 받는 사람을 비우면 받는 사람으로 많이 쓴 주소부터 (같으면 가나다·ABC 순)
+  await page.fill('#pvTo', '');
+  assert.deepEqual(await chips('toChips'), ['Lastname, Firstname', 'ups-team@example.com']);
+  assert.match(await page.textContent('#warnings'), /받는 사람\(To\)이 비어 있습니다/);
+  await page.click('#toChips button[aria-label="Lastname, Firstname 주소록에서 지우기"]');
+  assert.deepEqual(await chips('toChips'), ['ups-team@example.com'], '× 로 주소록에서 지우기');
+  assert.equal((await book())['lastname, firstname'], undefined);
+  await page.click('#toChips button.add');
+  assert.equal(await page.inputValue('#pvTo'), 'ups-team@example.com');
+
+  // 기본으로 저장: 엔지니어 주소는 {engineerEmail} 로 저장되어 다른 엔지니어 메일에도 맞게 들어간다
+  await page.click('#btnSaveRcpt');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('dnRequestConverter.settings.v1')));
+  assert.equal(saved.to, 'ups-team@example.com');
+  assert.equal(saved.cc, '{engineerEmail}; scm-dl@example.com; new-person@example.com');
+  assert.equal(await page.isVisible('#btnResetRcpt'), false);
+  await page.reload();
+  await page.click('#btnSample');
+  assert.equal(await page.inputValue('#pvTo'), 'ups-team@example.com', '저장한 기본값이 처음부터 들어감');
+  assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com; new-person@example.com');
+  await page.click('#btnSettings');
+  assert.equal(await page.inputValue('#s_cc'), '{engineerEmail}; scm-dl@example.com; new-person@example.com', '설정 창에도 반영');
+  await page.click('#btnCancelSettings');
 
   if (process.env.SCREENSHOT) {
     await page.fill('#f_wo', 'WO-10000001');

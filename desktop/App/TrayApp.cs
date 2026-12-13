@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -11,7 +12,7 @@ using System.Windows.Forms;
 namespace DnRequest
 {
     /// <summary>알림 영역 아이콘과 메뉴. 켜져 있는 동안 MailWatcher 로 받은 편지함을 확인한다</summary>
-    internal sealed class TrayApp : ApplicationContext, IUserInterface, IOutlookConnector
+    internal sealed class TrayApp : ApplicationContext, IUserInterface, IOutlookConnector, ISettingsStore
     {
         public const string Title = "DN Request 자동 변환";
 
@@ -67,7 +68,7 @@ namespace DnRequest
             tray.Visible = true;
             tray.DoubleClick += (s, e) => ShowStatusBalloon();
 
-            watcher = new MailWatcher(() => current, this, this, Log, () => DateTime.Now, SavePhone);
+            watcher = new MailWatcher(() => current, this, this, Log, () => DateTime.Now, this);
             UpdateStatus(true);
 
             timer.Tick += (s, e) => Tick();
@@ -245,12 +246,34 @@ namespace DnRequest
             }
         }
 
-        private void SavePhone(string name, string phone)
+        // ---------------------------------------------------------------------
+        // ISettingsStore: 입력 창에서 받은 값을 설정 파일(DNRequest.ini)에 적는다
+        // ---------------------------------------------------------------------
+
+        public void SavePhone(string name, string phone)
         {
             string text = AppSettings.ReadText(settingsPath);
             AppSettings.WriteText(settingsPath, AppSettings.AddEngineerLine(text, name, phone, ""));
             ReloadSettings(true);
             Log("엔지니어 휴대폰 저장: " + name);
+        }
+
+        public void RecordRecipients(IList<string> to, IList<string> cc)
+        {
+            string text = AppSettings.ReadText(settingsPath);
+            var book = AppSettings.Parse(text).AddressBook;
+            AddressBook.Record(book, to, cc, DateTime.Now.ToString("yyyy-MM-dd"));
+            AppSettings.WriteText(settingsPath, AppSettings.SetSection(text, "AddressBook", AppSettings.AddressBookLines(book)));
+            ReloadSettings(true);
+        }
+
+        public void SaveDefaultRecipients(string to, string cc)
+        {
+            string text = AppSettings.ReadText(settingsPath);
+            text = AppSettings.SetValue(text, "Mail", "To", to);
+            text = AppSettings.SetValue(text, "Mail", "Cc", cc);
+            AppSettings.WriteText(settingsPath, text);
+            ReloadSettings(true);
         }
 
         private void OpenFile(string path)

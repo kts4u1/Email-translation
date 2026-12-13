@@ -63,6 +63,15 @@
   .meta .k { color: var(--muted); font-size: 12px; }
   .meta .v { border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; background: #fafbfd; min-height: 32px; word-break: break-all; }
   .meta .v.empty { color: #a3a9b8; }
+  .meta input.v { background: #fff; min-height: 32px; padding: 5px 9px; }
+  .meta .sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; margin: -2px 0 4px; }
+  .meta .sub[hidden] { display: none; }
+  .meta .sub .lbl { color: var(--muted); }
+  .meta label.k { margin: 0; }
+  .chip { display: inline-flex; align-items: stretch; border: 1px solid #c9d6ea; border-radius: 99px; background: #f3f7fd; overflow: hidden; }
+  .chip button { border: 0; border-radius: 0; background: transparent; padding: 1px 8px; font-size: 12px; color: var(--navy); }
+  .chip button.del { padding: 1px 7px 1px 3px; color: #8a93a6; }
+  .chip button:hover { background: #dfe8f6; }
   /* 미리보기는 페이지 글꼴·줄 간격을 물려받지 않게 (Outlook 에 붙여 넣었을 때와 같게) */
   #pvBody { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; background: #fff; color: #000; font: 10pt/normal "맑은 고딕", "Malgun Gothic", sans-serif; }
   ul.warnings { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
@@ -168,8 +177,15 @@
     <h2><span class="n">4</span>변환 결과 — [DN Request] 메일</h2>
     <ul class="warnings" id="warnings"></ul>
     <div class="meta">
-      <span class="k">받는 사람</span><div class="v" id="pvTo"></div><button type="button" class="small" data-copy="to">복사</button>
-      <span class="k">참조</span><div class="v" id="pvCc"></div><button type="button" class="small" data-copy="cc">복사</button>
+      <label class="k" for="pvTo">받는 사람</label><input type="text" class="v" id="pvTo" autocomplete="off" placeholder="세미콜론(;)으로 구분"><button type="button" class="small" data-copy="to">복사</button>
+      <div class="sub" id="toChips"></div>
+      <label class="k" for="pvCc">참조</label><input type="text" class="v" id="pvCc" autocomplete="off" placeholder="세미콜론(;)으로 구분"><button type="button" class="small" data-copy="cc">복사</button>
+      <div class="sub" id="ccChips"></div>
+      <div class="sub">
+        <button type="button" class="small" id="btnSaveRcpt" title="다음 메일부터 받는 사람·참조 칸에 처음부터 들어갑니다">이 받는 사람·참조를 기본으로 저장</button>
+        <button type="button" class="small" id="btnResetRcpt" hidden>기본값으로 되돌리기</button>
+        <span class="lbl" id="rcptNote"></span>
+      </div>
       <span class="k">제목</span><div class="v" id="pvSubject"></div><button type="button" class="small" data-copy="subject">복사</button>
     </div>
     <div id="pvBody"></div>
@@ -262,7 +278,30 @@
     catch (e) { toast('브라우저 저장소를 쓸 수 없어 이번 창에서만 적용됩니다.'); }
   }
 
-  const state = { html: null, settings: loadSettings(), parsed: null, model: null, rendered: null };
+  // ---------------- 주소록 (보낸 적 있는 받는 사람·참조) ----------------
+  const BOOK_KEY = 'dnRequestConverter.addressBook.v1';
+  function loadBook() {
+    try { return JSON.parse(localStorage.getItem(BOOK_KEY) || 'null') || {}; } catch (e) { return {}; }
+  }
+  function saveBook(book) {
+    state.book = book;
+    try { localStorage.setItem(BOOK_KEY, JSON.stringify(book)); } catch (e) { /* 이번 창에서만 기억 */ }
+  }
+  // 가져온 주소록과 합치기: 같은 주소는 많이 쓴 횟수·최근 날짜를 남긴다
+  function mergeBook(a, b) {
+    const out = Object.assign({}, a);
+    for (const e of Object.values(b || {})) {
+      if (!e || !e.addr) continue;
+      const k = String(e.addr).toLowerCase();
+      const o = out[k];
+      out[k] = o ? { addr: o.addr, to: Math.max(o.to || 0, e.to || 0), cc: Math.max(o.cc || 0, e.cc || 0), last: o.last > e.last ? o.last : (e.last || o.last) }
+        : { addr: String(e.addr), to: +e.to || 0, cc: +e.cc || 0, last: String(e.last || '') };
+    }
+    return out;
+  }
+
+  // rcpt: 이번 메일에서 직접 고친 받는 사람·참조 (null = 설정의 기본값)
+  const state = { html: null, settings: loadSettings(), book: loadBook(), rcpt: { to: null, cc: null }, recorded: '', parsed: null, model: null, rendered: null };
 
   // ---------------- 붙여넣기 / 인식 ----------------
   const src = $('src');
@@ -298,6 +337,7 @@
 
   function reparse(reset) {
     const prev = state.model;
+    if (reset) state.rcpt = { to: null, cc: null };
     state.parsed = C.parseEmail({ html: state.html || '', text: src.value, subject: $('srcSubject').value });
     const m = C.createRequest(state.parsed, state.settings);
     if (!reset && prev) {
@@ -479,11 +519,21 @@
     el.textContent = list || '(비어 있음)';
     el.classList.toggle('empty', !list);
   }
+  function effectiveSettings() {
+    const s = Object.assign({}, state.settings);
+    if (state.rcpt.to != null) s.to = state.rcpt.to;
+    if (state.rcpt.cc != null) s.cc = state.rcpt.cc;
+    return s;
+  }
   function renderPreview() {
-    const r = C.renderEmail(state.model, state.settings);
+    const r = C.renderEmail(state.model, effectiveSettings());
     state.rendered = r;
-    setMeta('pvTo', r.to.join('; '));
-    setMeta('pvCc', r.cc.join('; '));
+    // 입력 중인 칸은 건드리지 않는다
+    for (const k of ['to', 'cc']) {
+      const el = $(k === 'to' ? 'pvTo' : 'pvCc');
+      if (document.activeElement !== el) el.value = r[k].join('; ');
+    }
+    renderChips();
     setMeta('pvSubject', r.subject);
     $('pvBody').innerHTML = r.html;
     const ul = $('warnings');
@@ -495,6 +545,101 @@
       li.textContent = (w.level === 'error' ? '필수 · ' : w.level === 'warn' ? '확인 · ' : w.level === 'info' ? '참고 · ' : '✓ ') + w.msg;
       ul.appendChild(li);
     }
+  }
+
+  // ---------------- 받는 사람·참조 ----------------
+  function renderChips() {
+    const r = state.rendered;
+    const present = r.to.concat(r.cc);
+    const empty = !Object.keys(state.book).length;
+    for (const k of ['to', 'cc']) {
+      const box = $(k + 'Chips');
+      const list = C.suggestAddresses(state.book, k, present, 8);
+      // 목록이 그대로면 다시 그리지 않는다 (칸을 떠나며 누른 버튼이 사라져 클릭이 빠지지 않게)
+      const sig = JSON.stringify([list, empty]);
+      if (box.dataset.sig === sig) continue;
+      box.dataset.sig = sig;
+      box.textContent = '';
+      box.hidden = !list.length && !(empty && k === 'to');
+      if (!list.length) {
+        if (empty && k === 'to') {
+          const note = document.createElement('span');
+          note.className = 'lbl';
+          note.textContent = '보낸 주소는 자동으로 기억해 여기에 자주 쓴 순서로 나옵니다. 누르면 칸에 추가됩니다.';
+          box.appendChild(note);
+        }
+        continue;
+      }
+      const lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = '자주 쓴 주소:';
+      box.appendChild(lbl);
+      for (const addr of list) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'add';
+        add.dataset.addr = addr;
+        add.textContent = '+ ' + addr;
+        add.title = (k === 'to' ? '받는 사람' : '참조') + '에 추가';
+        add.addEventListener('click', () => addRecipient(k, addr));
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'del';
+        del.textContent = '×';
+        del.title = '주소록에서 지우기';
+        del.setAttribute('aria-label', addr + ' 주소록에서 지우기');
+        del.addEventListener('click', () => {
+          const book = Object.assign({}, state.book);
+          delete book[addr.toLowerCase()];
+          saveBook(book);
+          renderChips();
+          toast('주소록에서 지웠습니다: ' + addr);
+        });
+        chip.append(add, del);
+        box.appendChild(chip);
+      }
+    }
+    const changed = state.rcpt.to != null || state.rcpt.cc != null;
+    $('btnResetRcpt').hidden = !changed;
+    $('rcptNote').textContent = changed ? '이번 메일만 바뀝니다.' : '';
+  }
+  function addRecipient(k, addr) {
+    const r = state.rendered;
+    state.rcpt[k] = r[k].concat(addr).join('; ');
+    renderPreview();
+  }
+  for (const [id, k] of [['pvTo', 'to'], ['pvCc', 'cc']]) {
+    $(id).addEventListener('input', (e) => { state.rcpt[k] = e.target.value; renderPreview(); });
+    // 칸을 떠나면 정리된 모양(세미콜론 구분)으로
+    $(id).addEventListener('change', () => renderPreview());
+  }
+  $('btnSaveRcpt').addEventListener('click', () => {
+    const r = state.rendered;
+    const eng = state.model.engineerEmail;
+    const s = Object.assign({}, state.settings, {
+      to: C.recipientsToTemplate(r.to, eng, state.settings.to),
+      cc: C.recipientsToTemplate(r.cc, eng, state.settings.cc),
+    });
+    saveSettings(s);
+    state.rcpt = { to: null, cc: null };
+    renderPreview();
+    toast('기본 받는 사람·참조로 저장했습니다. 다음 메일부터 처음에 들어갑니다.');
+  });
+  $('btnResetRcpt').addEventListener('click', () => {
+    state.rcpt = { to: null, cc: null };
+    renderPreview();
+  });
+  // 실제로 쓴(복사·메일 창·.eml) 받는 사람·참조를 주소록에 기억. 같은 메일은 한 번만 센다
+  function recordUse() {
+    const r = state.rendered;
+    if (!r.to.length && !r.cc.length) return;
+    const key = JSON.stringify([r.subject, r.to, r.cc]);
+    if (key === state.recorded) return;
+    state.recorded = key;
+    saveBook(C.recordAddresses(state.book, r.to, r.cc));
+    renderChips();
   }
 
   // ---------------- 복사 / 내보내기 ----------------
@@ -530,6 +675,7 @@
   async function copyBody() {
     const r = state.rendered;
     const ok = await copy(r.text, r.html);
+    if (ok) recordUse();
     toast(ok ? (hasErrors() ? '복사했습니다 — 단, 빨간색 필수 항목이 남아 있습니다.' : '본문을 복사했습니다. 메일 본문에 Ctrl+V 하세요.') : '복사에 실패했습니다. 미리보기를 직접 선택해 복사하세요.');
     return ok;
   }
@@ -543,7 +689,9 @@
     const k = b.dataset.copy;
     const v = k === 'subject' ? r.subject : r[k].join('; ');
     if (!v) return toast('복사할 내용이 없습니다.');
-    toast((await copy(v)) ? '복사했습니다: ' + v : '복사에 실패했습니다.');
+    const ok = await copy(v);
+    if (ok && k !== 'subject') recordUse();
+    toast(ok ? '복사했습니다: ' + v : '복사에 실패했습니다.');
   }));
   $('btnMailto').addEventListener('click', async () => {
     await copyBody();
@@ -551,11 +699,13 @@
     if ([...r.to, ...r.cc].some((x) => !x.includes('@'))) {
       toast('메일 주소가 아닌 수신자(이름)는 메일 창에서 다시 확인하세요. 본문은 Ctrl+V.');
     }
+    recordUse();
     window.location.href = C.buildMailto(r);
   });
   $('btnEml').addEventListener('click', () => {
     const r = state.rendered;
     download(C.emlFileName(r), C.buildEml(r), 'message/rfc822');
+    recordUse();
     toast(hasErrors() ? '.eml 저장 — 빨간색 필수 항목을 확인하세요.' : '.eml 을 저장했습니다. 열면 Outlook 새 메일로 열립니다.');
   });
   function download(name, content, type) {
@@ -620,7 +770,7 @@
     toast('기본값으로 되돌렸습니다.');
   });
   $('btnExport').addEventListener('click', () => {
-    download('dn-request-settings.json', JSON.stringify(readDialog(), null, 2), 'application/json');
+    download('dn-request-settings.json', JSON.stringify(Object.assign(readDialog(), { addressBook: state.book }), null, 2), 'application/json');
   });
   $('btnImport').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', async (e) => {
@@ -628,8 +778,13 @@
     e.target.value = '';
     if (!file) return;
     try {
-      fillDialog(complete(JSON.parse(await file.text())));
-      toast('불러왔습니다. [저장]을 눌러 적용하세요.');
+      const data = JSON.parse(await file.text());
+      fillDialog(complete(data));
+      if (data && data.addressBook && typeof data.addressBook === 'object') {
+        saveBook(mergeBook(state.book, data.addressBook));
+        renderChips();
+      }
+      toast('불러왔습니다. [저장]을 눌러 적용하세요.' + (data && data.addressBook ? ' (주소록은 바로 합쳤습니다)' : ''));
     } catch (err) {
       toast('설정 파일을 읽지 못했습니다.');
     }

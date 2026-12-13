@@ -583,6 +583,55 @@
       '<tr>' + head + '</tr>' + body + '</table>';
   }
 
+  // ---------------------------------------------------------------------------
+  // 주소록: 보낸 적 있는 받는 사람·참조를 기억해 자주 쓴 순서로 다시 넣을 수 있게
+  //   book = { "소문자 주소": { addr, to: 받는 사람으로 쓴 횟수, cc: 참조로 쓴 횟수, last: 마지막으로 쓴 날 } }
+  // ---------------------------------------------------------------------------
+  const toList = (v) => splitRecipients(Array.isArray(v) ? v.join(';') : v);
+
+  function recordAddresses(book, to, cc, day) {
+    const out = {};
+    for (const k of Object.keys(book || {})) out[k] = Object.assign({}, book[k]);
+    const stamp = day || new Date().toISOString().slice(0, 10);
+    const add = (list, field) => {
+      for (const addr of toList(list)) {
+        const k = addr.toLowerCase();
+        const e = Object.assign({ addr, to: 0, cc: 0, last: '' }, out[k]);
+        e.addr = addr;
+        e[field] = (e[field] || 0) + 1;
+        e.last = stamp;
+        out[k] = e;
+      }
+    };
+    add(to, 'to');
+    add(cc, 'cc');
+    return out;
+  }
+
+  // field('to' | 'cc') 로 많이 쓴 주소부터. exclude 에 이미 있는 주소는 뺌
+  function suggestAddresses(book, field, exclude, limit) {
+    const skip = new Set(toList(exclude).map((a) => a.toLowerCase()));
+    const other = field === 'to' ? 'cc' : 'to';
+    const lower = (e) => e.addr.toLowerCase();
+    return Object.values(book || {})
+      .filter((e) => e && e.addr && !skip.has(lower(e)))
+      .sort((a, b) => ((b[field] || 0) - (a[field] || 0)) || ((b[other] || 0) - (a[other] || 0)) ||
+        (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) || (lower(a) < lower(b) ? -1 : lower(a) > lower(b) ? 1 : 0))
+      .slice(0, limit == null ? 8 : limit)
+      .map((e) => e.addr);
+  }
+
+  // 지금 받는 사람·참조 → 설정에 저장할 기본값. 요청 엔지니어 주소는 {engineerEmail} 로 되돌린다
+  // (엔지니어 주소를 몰라 빠져 있었으면 이전 기본값의 {engineerEmail} 자리를 그대로 둔다)
+  function recipientsToTemplate(list, engineerEmail, previous) {
+    const eng = oneLine(engineerEmail).toLowerCase();
+    const token = '{engineerEmail}';
+    const out = toList(list).map((a) => (eng && a.toLowerCase() === eng ? token : a));
+    const at = toList(previous).indexOf(token);
+    if (!eng && at >= 0 && !out.includes(token)) out.splice(Math.min(at, out.length), 0, token);
+    return toList(out).join('; ');
+  }
+
   function renderTableText(rows) {
     return [COLUMNS.map((c) => c.title).join('\t')]
       .concat(rows.map((r) => COLUMNS.map((c) => oneLine(r[c.key])).join('\t')))
@@ -743,7 +792,7 @@
     DEFAULT_SETTINGS, SOURCE_FIELDS, MISSING_INFO, COLUMNS,
     mergeSettings, parseEmail, parseRows, htmlToRows, htmlToText, textToRows, parseSubject,
     parseParts, normalizeLocation, shortHospital, normalizeWO, splitNamePhone, formatPhone,
-    lookupEngineer, mapDnLevel, fillTemplate, splitRecipients,
+    lookupEngineer, mapDnLevel, fillTemplate, splitRecipients, recordAddresses, suggestAddresses, recipientsToTemplate,
     createRequest, renderEmail, buildEml, emlFileName, buildMailto, escapeHtml, cleanText,
   };
 });

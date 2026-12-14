@@ -18,6 +18,8 @@ namespace DnRequest
         public bool AskNumbers = true;
         public bool SkipReplies = true;
         public int MaxAgeHours = 24;
+        /// <summary>켤 때, 켜기 전에 받은 요청 메일(MaxAgeHours 안)을 지금 변환할지 묻기</summary>
+        public bool AskEarlierMails = true;
         public string MarkCategory = "DN 변환";
         /// <summary>이 시각이 되면 프로그램을 끝냄 (null: 직접 끌 때까지)</summary>
         public TimeSpan? StopAt;
@@ -79,6 +81,8 @@ namespace DnRequest
             "SkipReplies = true",
             "; 받은 지 이 시간(시간 단위)이 지난 메일은 자동 변환하지 않음",
             "MaxAgeHours = 24",
+            "; 켤 때, 켜기 전에 받은 요청 메일(위 시간 안)이 있으면 지금 변환할지 물어봄",
+            "AskEarlierMails = true",
             "; 변환한 원본 메일에 붙일 분류 이름 (비워 두면 붙이지 않음)",
             "MarkCategory = DN 변환",
             "; 이 시각이 되면 프로그램을 자동으로 끝냄 (예: 18:30). 비워 두면 직접 끌 때까지 실행",
@@ -169,6 +173,7 @@ namespace DnRequest
                         else if (k == "asknumbers") s.AskNumbers = Bool(s, lineNo, value, true);
                         else if (k == "skipreplies") s.SkipReplies = Bool(s, lineNo, value, true);
                         else if (k == "maxagehours") s.MaxAgeHours = Math.Max(1, Int(s, lineNo, value, 24));
+                        else if (k == "askearliermails") s.AskEarlierMails = Bool(s, lineNo, value, true);
                         else if (k == "markcategory") s.MarkCategory = value;
                         else if (k == "stopat") s.StopAt = Time(s, lineNo, value);
                         else Unknown(s, lineNo, key);

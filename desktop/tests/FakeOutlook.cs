@@ -30,18 +30,68 @@ namespace DnRequest.Tests
 
     public sealed class FakeSession
     {
-        public readonly FakeFolder Inbox = new FakeFolder();
+        public readonly FakeFolder Inbox = new FakeFolder { EntryID = "inbox-1", FolderPath = @"\\me@example.com\받은 편지함" };
+        private readonly FakeAccounts accounts = new FakeAccounts();
+        /// <summary>계정 목록을 읽을 수 없는 경우</summary>
+        public Exception AccountsFail;
+        public FakeAccounts Accounts => AccountsFail != null ? throw AccountsFail : accounts;
+
+        public FakeSession()
+        {
+            // 보통은 기본 데이터 파일의 계정이 첫 번째 (같은 받은 편지함을 다른 ID 표기로 돌려줌)
+            accounts.List.Add(new FakeAccount { DisplayName = "me@example.com", DeliveryStore = new FakeStore { Inbox = Inbox, Alias = "INBOX-1" } });
+        }
 
         public FakeFolder GetDefaultFolder(int type)
         {
             if (type != 6) throw new InvalidOperationException("folder " + type);
             return Inbox;
         }
+
+        public bool CompareEntryIDs(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public sealed class FakeAccounts
+    {
+        public readonly List<FakeAccount> List = new List<FakeAccount>();
+        public int Count => List.Count;
+        public FakeAccount Item(int index) => List[index - 1];
+    }
+
+    public sealed class FakeAccount
+    {
+        public string DisplayName;
+        public FakeStore DeliveryStore;
+    }
+
+    public sealed class FakeStore
+    {
+        public FakeFolder Inbox;
+        /// <summary>같은 폴더의 다른 ID 표기 (CompareEntryIDs 로만 같다고 나옴)</summary>
+        public string Alias;
+        public Exception Fail;
+
+        public FakeFolder GetDefaultFolder(int type)
+        {
+            if (Fail != null) throw Fail;
+            if (type != 6) throw new InvalidOperationException("folder " + type);
+            return Alias == null ? Inbox : new FakeFolder(Inbox, Alias);
+        }
     }
 
     public sealed class FakeFolder
     {
-        public readonly FakeItems Items = new FakeItems();
+        public readonly FakeItems Items;
+        public string EntryID = "", FolderPath = "";
+
+        public FakeFolder() => Items = new FakeItems();
+
+        public FakeFolder(FakeFolder same, string entryId)
+        {
+            Items = same.Items;
+            EntryID = entryId;
+            FolderPath = same.FolderPath;
+        }
     }
 
     public sealed class FakeItems
@@ -87,7 +137,24 @@ namespace DnRequest.Tests
     public sealed class FakeMail
     {
         public int Class = 43;
-        public string Subject = "", Body = "", HTMLBody = "", Categories = "", EntryID = "", SenderEmailAddress = "", SenderName = "";
+        public string Subject = "", HTMLBody = "", Categories = "", EntryID = "", SenderEmailAddress = "", SenderName = "";
+        private string body = "";
+        /// <summary>본문을 읽을 때 이만큼 실패 (본문을 아직 받지 못한 메일 등)</summary>
+        public int BodyFailures;
+
+        public string Body
+        {
+            get
+            {
+                if (BodyFailures > 0)
+                {
+                    BodyFailures--;
+                    throw new InvalidOperationException("본문을 아직 받지 못함");
+                }
+                return body;
+            }
+            set => body = value;
+        }
         public DateTime ReceivedTime;
         public FakeAddressEntry Sender;
         public readonly FakeRecipients Recipients = new FakeRecipients();
@@ -182,6 +249,9 @@ namespace DnRequest.Tests
         public readonly Queue<AskAnswer> Answers = new Queue<AskAnswer>();
         public readonly List<AskRequest> Asked = new List<AskRequest>();
         public readonly List<string> Infos = new List<string>();
+        public readonly List<string> Confirms = new List<string>();
+        /// <summary>예/아니요 창의 답 (없으면 아니요)</summary>
+        public readonly Queue<bool> ConfirmAnswers = new Queue<bool>();
         public readonly List<string> Logs = new List<string>();
         public readonly List<string> SavedPhones = new List<string>();
         public readonly List<string> SavedDefaults = new List<string>();
@@ -228,8 +298,22 @@ namespace DnRequest.Tests
 
         public void Info(string message) => Infos.Add(message);
 
+        public bool Confirm(string message)
+        {
+            Confirms.Add(message);
+            return ConfirmAnswers.Count > 0 && ConfirmAnswers.Dequeue();
+        }
+
+        /// <summary>다른 계정의 받은 편지함 추가</summary>
+        public FakeItems AddAccount(string name)
+        {
+            var inbox = new FakeFolder { EntryID = "inbox-" + name, FolderPath = @"\\" + name + @"\Inbox" };
+            App.Session.Accounts.List.Add(new FakeAccount { DisplayName = name, DeliveryStore = new FakeStore { Inbox = inbox } });
+            return inbox.Items;
+        }
+
         /// <summary>받은 편지함에 메일이 들어옴 (기본: 지금 받음)</summary>
-        public FakeMail Receive(string subject, string body, string html = "", double minutesAgo = 0, Action<FakeMail> edit = null)
+        public FakeMail Receive(string subject, string body, string html = "", double minutesAgo = 0, Action<FakeMail> edit = null, FakeItems into = null)
         {
             var m = new FakeMail
             {
@@ -242,7 +326,7 @@ namespace DnRequest.Tests
                 Sender = new FakeAddressEntry { Smtp = "gildong.hong@example.com" },
             };
             edit?.Invoke(m);
-            Inbox.All.Add(m);
+            (into ?? Inbox).All.Add(m);
             return m;
         }
 

@@ -109,7 +109,8 @@ namespace DnRequest.Tests
                 var before = Request(o, minutesAgo: 30);
                 o.Tick();
                 Eq(WatchState.Running, o.Watcher.State, "상태");
-                Eq(0, o.App.Drafts.Count, "켜기 전 메일");
+                Eq(1, o.Confirms.Count, "켜기 전에 받은 요청 메일은 변환할지 물어봄");
+                Eq(0, o.App.Drafts.Count, "아니요 → 켜기 전 메일은 변환하지 않음");
                 Eq("", before.Categories, "켜기 전 메일은 표시하지 않음");
 
                 o.Answers.Enqueue(new AskAnswer { Wo = "WO-12345678", CaseNo = "800000123" });
@@ -142,6 +143,108 @@ namespace DnRequest.Tests
                 o.Tick();
                 Eq(1, o.App.Drafts.Count, "같은 메일을 두 번 변환하지 않음");
                 Check(o.Inbox.GetNextCalls - calls <= 4, "받은 편지함이 그대로면 다시 훑지 않음 (" + (o.Inbox.GetNextCalls - calls) + ")");
+            });
+
+            Case("켤 때 켜기 전에 받은 요청 메일을 보여 주고, 예 → 오래된 것부터 변환 (다시 묻지 않음)", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                var first = Request(o, minutesAgo: 120);
+                var second = Request(o, "MR / CM / 두리병원 / DN 1개", minutesAgo: 30);
+                Request(o, "RE: " + Subject, minutesAgo: 20);            // 회신
+                Request(o, minutesAgo: 10, edit: m => m.Categories = "DN 변환"); // 이미 변환
+                Request(o, minutesAgo: 60 * 30);                         // 24시간 지남
+                o.Receive("점심 메뉴", "오늘 점심은?", minutesAgo: 5);
+                o.ConfirmAnswers.Enqueue(true);
+                o.Tick();
+                Eq(1, o.Confirms.Count, "한 번 물어봄");
+                var msg = o.Confirms[0];
+                Check(msg.Contains("2개") && msg.Contains(Subject) && msg.Contains("두리병원") && msg.Contains("12-14 07:00"), "안내\n" + msg);
+                Eq(2, o.App.Drafts.Count, "두 메일 변환");
+                Eq("한빛대병원", o.Asked[0].Hospital, "오래된 것부터");
+                Eq("두리병원", o.Asked[1].Hospital, "그다음");
+                Check(first.Categories == "DN 변환" && second.Categories == "DN 변환", "변환 표시");
+
+                o.Tick(1);
+                o.Tick(1);
+                Eq(1, o.Confirms.Count, "다시 묻지 않음");
+                Eq(2, o.App.Drafts.Count, "다시 변환하지 않음");
+                Request(o);
+                o.Tick();
+                Eq(3, o.App.Drafts.Count, "켠 뒤 받은 메일은 평소대로");
+            });
+
+            Case("AskEarlierMails = false 이면 켜기 전 메일은 묻지 않음", () =>
+            {
+                var o = new FakeOutlook(Settings(s => s.AskEarlierMails = false));
+                Request(o, minutesAgo: 30);
+                o.Tick();
+                Eq(0, o.Confirms.Count, "묻지 않음");
+                Eq(0, o.App.Drafts.Count, "초안 없음");
+                var parsed = AppSettings.Parse(AppSettings.DefaultText.Replace("AskEarlierMails = true", "AskEarlierMails = false"));
+                Check(!parsed.AskEarlierMails && AppSettings.Parse(AppSettings.DefaultText).AskEarlierMails, "설정 파일에서 읽음");
+            });
+
+            Case("모든 계정의 받은 편지함 확인 (같은 받은 편지함은 한 번만), 확인하는 곳을 기록", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                var other = o.AddAccount("other@example.com");
+                o.Tick();
+                var line = o.Logs.Single(l => l.StartsWith("Outlook 연결됨"));
+                Eq(@"Outlook 연결됨 - 확인하는 받은 편지함: me@example.com\받은 편지함 (0개), other@example.com\Inbox (0개)", line, "기록");
+                o.Answers.Enqueue(new AskAnswer());
+                o.Receive(Subject, Text(Rows), Html(Rows), into: other);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "다른 계정으로 온 요청 메일도 변환");
+                Request(o);
+                o.Tick();
+                Eq(2, o.App.Drafts.Count, "기본 받은 편지함도 그대로");
+                Eq(2, o.Asked.Count, "같은 메일을 두 번 묻지 않음");
+            });
+
+            Case("계정 목록을 읽지 못해도 기본 받은 편지함은 확인", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                o.App.Session.AccountsFail = new InvalidOperationException("계정 없음");
+                o.Tick();
+                Check(o.Logs.Any(l => l.StartsWith("계정 목록을 읽지 못해 기본 받은 편지함만 확인")), "기록");
+                Request(o);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "초안 수");
+            });
+
+            Case("요청 메일 제목인데 건너뛰면 이유를 기록, 다른 메일은 기록하지 않음", () =>
+            {
+                var o = Started();
+                Request(o, "RE: " + Subject);
+                o.Receive(Subject, "부품 칸 없이 제목만 같은 메일");
+                Request(o, edit: m => m.Categories = "DN 변환");
+                o.Receive("점심 메뉴", "오늘 점심은?");
+                o.Tick();
+                Check(o.Logs.Contains("건너뜀 (회신·전달 메일): RE: " + Subject), "회신\n" + string.Join("\n", o.Logs));
+                Check(o.Logs.Contains("건너뜀 (본문에 DN 12NC / Order - Qty 칸이 없음): " + Subject), "본문");
+                Check(o.Logs.Contains("건너뜀 (이미 변환한 메일 (분류: DN 변환)): " + Subject), "분류");
+                Check(!o.Logs.Any(l => l.Contains("점심")), "요청 메일이 아니면 기록하지 않음");
+                Request(o);
+                o.Tick();
+                Check(o.Logs.Contains("요청 메일 받음: " + Subject), "변환하는 메일 기록");
+            });
+
+            Case("본문을 읽지 못한 메일은 다음 확인 때 다시 (3번까지)", () =>
+            {
+                var o = Started();
+                var late = Request(o, edit: m => m.BodyFailures = 1);
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "첫 번째: 실패");
+                Check(o.Logs.Any(l => l.StartsWith("메일 확인 실패, 다시 시도 (1)")), "기록");
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "다음 확인 때 변환");
+                Eq("DN 변환", late.Categories, "표시");
+
+                Request(o, edit: m => m.BodyFailures = 99);
+                for (int i = 0; i < 6; i++) o.Tick();
+                Eq(1, o.App.Drafts.Count, "계속 실패하면 건너뜀");
+                Eq(2, o.Logs.Count(l => l.StartsWith("메일 확인 실패, 다시 시도")) - 1, "두 번 더 시도");
+                Eq(1, o.Logs.Count(l => l.StartsWith("메일 확인 실패, 건너뜀")), "세 번째에 포기");
             });
 
             Case("요청 메일이 아니거나 이미 처리한 메일은 건너뜀", () =>

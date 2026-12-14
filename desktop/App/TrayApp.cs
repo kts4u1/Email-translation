@@ -25,6 +25,7 @@ namespace DnRequest
         private readonly Timer timer = new Timer();
         private readonly MailWatcher watcher;
         private readonly string settingsPath;
+        private bool settingsOpen;
         private readonly string logPath;
         private readonly DateTime startedAt = DateTime.Now;
         private readonly Icon iconOn, iconOff, iconWarn;
@@ -60,6 +61,7 @@ namespace DnRequest
             menu.Items.Add("선택한 메일 변환", null, (s, e) => RunManual(() => watcher.ConvertSelected()));
             menu.Items.Add("예시로 시험해 보기", null, (s, e) => RunManual(() => watcher.SelfTest()));
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("설정 (받는 사람·제목·본문 글)...", null, (s, e) => ShowSettings());
             menu.Items.Add("설정 파일 열기", null, (s, e) => OpenFile(settingsPath));
             menu.Items.Add("기록 보기", null, (s, e) => OpenFile(logPath));
             menu.Items.Add(new ToolStripSeparator());
@@ -281,6 +283,36 @@ namespace DnRequest
             text = AppSettings.SetValue(text, "Mail", "Cc", cc);
             AppSettings.WriteText(settingsPath, text);
             ReloadSettings(true);
+        }
+
+        // 설정 창: 메일 양식을 고쳐 설정 파일에 저장
+        private void ShowSettings()
+        {
+            if (exiting || settingsOpen) return;
+            settingsOpen = true;
+            timer.Stop();   // 설정 창을 띄운 동안에는 새 메일 입력 창을 띄우지 않음
+            try
+            {
+                ReloadSettings(false);
+                using (var form = new SettingsForm(current.Conversion))
+                {
+                    if (form.ShowDialog() != DialogResult.OK) return;
+                    string text = AppSettings.ReadText(settingsPath);
+                    AppSettings.WriteText(settingsPath, AppSettings.SetMail(text, form.To, form.Cc, form.Subject, form.Intro));
+                    ReloadSettings(true);
+                    Log("설정 창에서 메일 양식 저장: 받는 사람 " + current.Conversion.To + " / 참조 " + current.Conversion.Cc + " / 제목 " + current.Conversion.SubjectTemplate);
+                }
+            }
+            catch (Exception e)
+            {
+                Log("설정 저장 실패: " + e.Message);
+                Info("설정을 저장하지 못했습니다.\n" + e.Message);
+            }
+            finally
+            {
+                settingsOpen = false;
+                if (!exiting) timer.Start();
+            }
         }
 
         private void OpenFile(string path)

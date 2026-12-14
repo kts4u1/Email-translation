@@ -537,7 +537,8 @@ namespace DnRequest
             }
 
             model.Wo = Converter.FindWO(subject + "\n" + body);
-            if (model.EngineerEmail.Length == 0) model.EngineerEmail = SenderAddress(mail);
+            model.SenderEmail = SenderAddress(mail);
+            if (model.EngineerEmail.Length == 0) model.EngineerEmail = model.SenderEmail;
             var defaults = Converter.RenderEmail(model, s.Conversion);
             List<string> to = defaults.To, cc = defaults.Cc;
             if (s.AskNumbers)
@@ -577,8 +578,8 @@ namespace DnRequest
                 if (answer.Cc != null) cc = Converter.SplitRecipients(answer.Cc);
                 if (answer.SaveAsDefault)
                 {
-                    string toTpl = AddressBook.ToTemplate(to, model.EngineerEmail, s.Conversion.To);
-                    string ccTpl = AddressBook.ToTemplate(cc, model.EngineerEmail, s.Conversion.Cc);
+                    string toTpl = AddressBook.ToTemplate(to, model.EngineerEmail, s.Conversion.To, model.SenderEmail);
+                    string ccTpl = AddressBook.ToTemplate(cc, model.EngineerEmail, s.Conversion.Cc, model.SenderEmail);
                     Save("기본 받는 사람 저장", () => store?.SaveDefaultRecipients(toTpl, ccTpl));
                     log("기본 받는 사람·참조 저장: " + toTpl + " / " + ccTpl);
                 }
@@ -613,8 +614,8 @@ namespace DnRequest
             dynamic draft = app.CreateItem(0);
             if (withRecipients)
             {
-                foreach (var a in to) draft.Recipients.Add(a).Type = OlTo;
-                foreach (var a in cc ?? new List<string>()) draft.Recipients.Add(a).Type = OlCc;
+                foreach (var a in to) draft.Recipients.Add(Converter.RecipientAddress(a)).Type = OlTo;
+                foreach (var a in cc ?? new List<string>()) draft.Recipients.Add(Converter.RecipientAddress(a)).Type = OlCc;
             }
             draft.Subject = subjectPrefix + r.Subject;
             draft.Display(false);

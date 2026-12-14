@@ -64,11 +64,15 @@ try {
   await page.fill('#s_to', 'ups-team@example.com; Lastname, Firstname');
   await page.fill('#s_cc', '{engineerEmail}; scm-dl@example.com');
   await page.fill('#s_engineers', '홍길동 | 01000000000 | Hong, Gildong');
+  assert.equal(await page.inputValue('#s_subject'), '{subject}', '기본 제목 양식 = 받은 메일 제목');
+  assert.equal(await page.inputValue('#s_intro'), '안녕하세요.\n업무에 노고 많으십니다.\n해당 파트 요청 드립니다.\n감사합니다.', '기본 본문 글 4줄 (여러 줄 칸)');
   await page.click('#btnSaveSettings');
   assert.equal(await page.inputValue('#f_phone'), '010-0000-0000');
   assert.equal(await page.inputValue('#f_wo'), 'WO-10000001', '설정 저장 후에도 입력값 유지');
 
-  assert.equal(await page.textContent('#pvSubject'), '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(await page.textContent('#pvSubject'), S.subject, '제목 = 받은 메일 제목');
+  const lines = await page.$$eval('#pvBody > div > p', (ps) => ps.map((p) => p.textContent));
+  assert.deepEqual(lines.slice(0, 5), ['안녕하세요.', '업무에 노고 많으십니다.', '해당 파트 요청 드립니다.', '감사합니다.', 'MR 800000001'], '본문 글 4줄 + MR 번호 줄');
   assert.equal(await page.inputValue('#pvTo'), 'ups-team@example.com; Lastname, Firstname');
   assert.equal(await page.inputValue('#pvCc'), 'Hong, Gildong; scm-dl@example.com');
   assert.ok(await page.isVisible('#toChips'), '주소록이 비어 있을 때 안내');
@@ -95,11 +99,11 @@ try {
   assert.ok(clip['text/html'].includes("mso-fareast-font-family:'맑은 고딕'"), '한글 글꼴 지정 유지');
   assert.ok(clip['text/html'].includes('<p class="MsoNormal"') && clip['text/html'].includes('<o:p></o:p>'), 'Word 단락 표기 유지');
   assert.ok(/<th[^>]* nowrap/.test(clip['text/html']), '머리글 nowrap 유지');
-  assert.ok(clip['text/plain'].startsWith('MR 800000001\nOrder/DN\tPart#'), '텍스트 대체본');
+  assert.ok(clip['text/plain'].startsWith('안녕하세요.\n업무에 노고 많으십니다.\n해당 파트 요청 드립니다.\n감사합니다.\nMR 800000001\nOrder/DN\tPart#'), '텍스트 대체본');
 
   // 5) .eml 저장: Outlook 에서 '보내기 전 메일'로 열리는 형식
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#btnEml')]);
-  assert.equal(download.suggestedFilename(), '[DN Request] WO-10000001 + 한빛대병원 + 800000001.eml');
+  assert.equal(download.suggestedFilename(), 'MR CM 한빛대병원 DN 1개 Part Order 1개.eml');
   const eml = await readFile(await download.path(), 'utf8');
   assert.match(eml, /^X-Unsent: 1\r\nTo: ups-team@example\.com,/);
 
@@ -162,6 +166,18 @@ try {
   await page.click('#btnSettings');
   assert.equal(await page.inputValue('#s_cc'), '{engineerEmail}; scm-dl@example.com; new-person@example.com', '설정 창에도 반영');
   await page.click('#btnCancelSettings');
+
+  // 본문 글: 설정 창의 여러 줄 칸에서 "{표}" 줄로 감사합니다. 를 표 아래로
+  await page.click('#btnSettings');
+  await page.fill('#s_intro', '안녕하세요.\n해당 파트 요청 드립니다.\n{표}\n감사합니다.');
+  await page.click('#btnSaveSettings');
+  const around = await page.$eval('#pvBody > div', (div) => {
+    const t = div.querySelector('table');
+    const out = { above: [], below: [] };
+    for (const p of div.querySelectorAll(':scope > p')) out[t.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING ? 'below' : 'above'].push(p.textContent);
+    return out;
+  });
+  assert.deepEqual(around, { above: ['안녕하세요.', '해당 파트 요청 드립니다.'], below: ['감사합니다.'] }, '{표} 아래 줄은 표 밑으로');
 
   if (process.env.SCREENSHOT) {
     await page.fill('#f_wo', 'WO-10000001');

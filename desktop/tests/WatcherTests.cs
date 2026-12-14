@@ -120,7 +120,8 @@ namespace DnRequest.Tests
                 var d = o.App.Drafts[0];
                 Seq(new[] { "ups-team@example.com", "Lastname, Firstname" }, d.To, "받는 사람");
                 Seq(new[] { "Hong, Gildong", "scm-dl@example.com" }, d.Cc, "참조 ({engineerEmail} = 엔지니어 목록의 메일)");
-                Eq("[DN Request] WO-12345678 + 한빛대병원 + 800000123", d.Subject, "제목");
+                Eq(Subject, d.Subject, "제목 = 받은 메일 제목");
+                Check(d.HTMLBody.Contains(">WO-12345678<o:p>") && d.HTMLBody.Contains(">MR 800000123<o:p>"), "표의 Work order, 표 위 MR 번호");
                 Check(d.Displayed && d.Recipients.Resolved && d.GetInspector.Activated == 1, "창을 띄우고 받는 사람 확인, 앞으로 가져옴");
                 Eq(0, d.Saved, "초안은 저장하거나 보내지 않음");
                 Check(d.HTMLBody.Contains("<table") && d.HTMLBody.Contains("453530335876") && d.HTMLBody.Contains("명일 NDAM")
@@ -319,15 +320,15 @@ namespace DnRequest.Tests
                 o.Tick();
                 Eq("WO-87654321", o.Asked[0].Wo, "입력 창의 Work order");
                 var d = o.App.Drafts[0];
-                Eq("[DN Request] WO- + 한빛대병원 +", d.Subject, "제목 (입력 창을 모두 비움)");
+                Eq("MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 (WO-87654321)", d.Subject, "제목 = 받은 메일 제목 (입력 창을 모두 비움)");
 
                 o.Answers.Enqueue(new AskAnswer());
                 Request(o, rows: WithEngineer("김철수"));
                 o.Tick();
                 d = o.App.Drafts[1];
-                Eq("[DN Request] WO- + 한빛대병원 +", d.Subject, "제목 (모두 비움)");
+                Eq(Subject, d.Subject, "제목 (모두 비움)");
                 Check(!d.HTMLBody.Contains("FFFF00") && !d.HTMLBody.Contains("__"), "노란 표시·밑줄 없음\n" + d.HTMLBody);
-                Check(d.HTMLBody.Contains("color:#000000;\"><table"), "MR 첫 줄 없이 표로 시작");
+                Check(d.HTMLBody.Contains("감사합니다.<o:p></o:p></span></p><table"), "본문 글 다음 MR 줄 없이 표");
                 Eq(2, d.HTMLBody.Split(new[] { ">WO-<o:p></o:p>" }, StringSplitOptions.None).Length - 1, "Work order 칸 2개: WO- 만");
                 Check(d.HTMLBody.IndexOf("<table", StringComparison.Ordinal) < d.HTMLBody.IndexOf("-- 서명 --", StringComparison.Ordinal), "표는 서명 위");
             });
@@ -338,7 +339,8 @@ namespace DnRequest.Tests
                 Request(o, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 WO-87654321");
                 o.Tick();
                 Eq(0, o.Asked.Count, "입력 창 없음");
-                Eq("[DN Request] WO-87654321 + 한빛대병원 +", o.App.Drafts[0].Subject, "제목");
+                Eq("MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 WO-87654321", o.App.Drafts[0].Subject, "제목");
+                Check(o.App.Drafts[0].HTMLBody.Contains(">WO-87654321<o:p>"), "표의 Work order");
             });
 
             Case("목록에 없는 엔지니어: 휴대폰을 한 번 묻고 저장, 다음부터는 묻지 않음", () =>
@@ -470,7 +472,7 @@ namespace DnRequest.Tests
                 Check(o.Watcher.SelfTest(), "결과");
                 var d = o.App.Drafts.Single();
                 Eq(0, d.Recipients.Count, "받는 사람 없음");
-                Check(d.Subject.StartsWith("[테스트] [DN Request] WO-10000001"), "제목: " + d.Subject);
+                Eq("[테스트] " + Subject, d.Subject, "제목");
                 Check(o.Infos.Last().Contains("ups-team@example.com; Lastname, Firstname") && o.Infos.Last().Contains("Hong, Gildong; scm-dl@example.com"), "안내\n" + o.Infos.Last());
                 Eq(0, o.Asked.Count, "입력 창 없음");
             });
@@ -504,6 +506,66 @@ namespace DnRequest.Tests
                 Eq(24, s.MaxAgeHours, "MaxAgeHours");
                 Eq("DN 변환", s.MarkCategory, "MarkCategory");
                 Check(s.StopAt == null, "StopAt 없음");
+            });
+
+            Case("기본 양식: 제목 = 받은 메일 제목, 참조 = 보낸 사람, 본문 글 4줄, \"이름 <주소>\" 는 주소로 넣음", () =>
+            {
+                var s = Settings(x =>
+                {
+                    x.Conversion.To = "SCM Team <scm-team@example.com>";
+                    x.Conversion.Cc = "{senderEmail}; Svc.Desk (Team) <svc@example.com>";
+                });
+                var o = Started(s);
+                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "" });
+                Request(o, "RE: 회신 아님 / 그냥 제목", edit: m => m.Sender = new FakeAddressEntry { Smtp = "x@example.com" });
+                Request(o, "FW: " + Subject, edit: m => m.Sender = new FakeAddressEntry { Smtp = "x@example.com" });
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "회신·전달은 자동 변환 안 함");
+                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "" });
+                Request(o, edit: m => m.Sender = new FakeAddressEntry { Smtp = "gildong.hong@example.com" });
+                o.Tick();
+                var a = o.Asked.Last();
+                Eq("SCM Team <scm-team@example.com>", a.To, "입력 창의 받는 사람");
+                Eq("gildong.hong@example.com; Svc.Desk (Team) <svc@example.com>", a.Cc, "입력 창의 참조: 보낸 사람 (엔지니어 목록의 이름이 아님)");
+                var d = o.App.Drafts.Single();
+                Eq(Subject, d.Subject, "제목");
+                Seq(new[] { "scm-team@example.com" }, d.To, "받는 사람은 주소로");
+                Seq(new[] { "gildong.hong@example.com", "svc@example.com" }, d.Cc, "참조");
+                int body = d.HTMLBody.IndexOf("안녕하세요.", StringComparison.Ordinal);
+                Check(body > 0 && body < d.HTMLBody.IndexOf("업무에 노고 많으십니다.", StringComparison.Ordinal)
+                      && d.HTMLBody.IndexOf("해당 파트 요청 드립니다.", StringComparison.Ordinal) < d.HTMLBody.IndexOf("감사합니다.<o:p></o:p></span></p><table", StringComparison.Ordinal),
+                    "본문 글 4줄 다음 표\n" + d.HTMLBody);
+                Eq("scm-team@example.com", Converter.RecipientAddress("  SCM Team<scm-team@example.com>  "), "주소만");
+                Eq("Lastname, Firstname", Converter.RecipientAddress(" Lastname, Firstname "), "이름은 그대로");
+            });
+
+            Case("기본으로 저장: 보낸 사람 주소는 {senderEmail} 로 되돌림", () =>
+            {
+                var o = Started(Settings(x => x.Conversion.Cc = "{senderEmail}; svc@example.com"));
+                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "2", To = "scm@example.com", Cc = "hong@example.com; svc@example.com; new@example.com", SaveAsDefault = true });
+                Request(o, edit: m => m.Sender = new FakeAddressEntry { Smtp = "Hong@example.com" });
+                o.Tick();
+                Seq(new[] { "scm@example.com / {senderEmail}; svc@example.com; new@example.com" }, o.SavedDefaults, "저장한 기본값");
+            });
+
+            Case("설정 창 저장: 받는 사람·참조·제목·여러 줄 본문 글을 설정 파일에 적고 다시 읽음", () =>
+            {
+                string text = AppSettings.SetMail(AppSettings.DefaultText + "\r\n[Engineers]\r\n홍길동 = 010-0000-0000\r\n",
+                    "SCM Team <scm-team@example.com>\r\n; ; other@example.com ", " {senderEmail};Svc.Desk (Team) <svc@example.com>",
+                    " {subject}\n", "안녕하세요.\r\n\r\n해당 파트 요청 드립니다.\r\n{표}\r\n감사합니다.\r\n\r\n");
+                var s = AppSettings.Parse(text);
+                Eq(0, s.Warnings.Count, "경고: " + string.Join(", ", s.Warnings));
+                Eq("SCM Team <scm-team@example.com>; other@example.com", s.Conversion.To, "To");
+                Eq("{senderEmail}; Svc.Desk (Team) <svc@example.com>", s.Conversion.Cc, "Cc");
+                Eq("{subject}", s.Conversion.SubjectTemplate, "Subject");
+                Eq("안녕하세요.\n\n해당 파트 요청 드립니다.\n{표}\n감사합니다.", s.Conversion.Intro, "Intro (여러 줄)");
+                Check(text.Contains("\r\nIntro = 안녕하세요.\\n\\n해당 파트 요청 드립니다.\\n{표}\\n감사합니다.\r\n"), "파일에는 한 줄로\n" + text);
+                Eq(1, s.Conversion.Engineers.Count, "다른 설정은 그대로");
+                Check(text.Contains("; 받는 사람 / 참조"), "설명 줄은 그대로");
+                Eq(1, text.Split(new[] { "\r\nSubject =" }, StringSplitOptions.None).Length - 1, "같은 줄을 바꿈 (추가하지 않음)");
+                var empty = AppSettings.Parse(AppSettings.SetMail(AppSettings.DefaultText, "", "", "", ""));
+                Eq("", empty.Conversion.Intro, "본문 글을 비우면 없음");
+                Eq("", empty.Conversion.SubjectTemplate, "제목 양식 비움");
             });
 
             Case("설정 파일: 값 읽기와 잘못된 줄 안내", () =>

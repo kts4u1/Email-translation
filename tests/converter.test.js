@@ -44,10 +44,12 @@ test('Outlook HTML 표에서 모든 원본 항목을 인식한다', () => {
   });
 });
 
-test('DN Request 양식으로 변환한다 (제목·본문 첫 줄·표 9개 칸)', () => {
+test('DN Request 양식으로 변환한다 (원본 제목·본문 글·MR 번호·표 9개 칸)', () => {
   const { out } = convertSample();
-  assert.equal(out.subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(out.subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목은 받은 메일 제목 그대로');
   assert.equal(out.heading, 'MR 800000001');
+  assert.deepEqual(out.text.split('\n').slice(0, 6),
+    ['안녕하세요.', '업무에 노고 많으십니다.', '해당 파트 요청 드립니다.', '감사합니다.', 'MR 800000001', out.text.split('\n')[5]]);
   assert.deepEqual(out.to, ['ups-team@example.com', 'Lastname, Firstname']);
   assert.deepEqual(out.cc, ['Hong, Gildong', 'scm-dl@example.com']);
   assert.deepEqual(out.rows, [
@@ -55,7 +57,7 @@ test('DN Request 양식으로 변환한다 (제목·본문 첫 줄·표 9개 칸
     { type: 'Order', partNo: '453530335876', desc: 'FRU, DS HEAD 32 CH 3.0T', qty: '1', wo: 'WO-10000001', dnLevel: 'MR', location: '한빛대병원 7동 1층 MRI실 (입고시 요청)', receiver: '홍길동', phone: '010-0000-0000' },
   ]);
   assert.deepEqual(out.warnings, []);
-  assert.equal(out.text.split('\n')[1], 'Order/DN\tPart#\tPart Desc.\tQty\tWork order\tDN Level\t보내는곳\t받는사람\t연락처');
+  assert.equal(out.text.split('\n')[5], 'Order/DN\tPart#\tPart Desc.\tQty\tWork order\tDN Level\t보내는곳\t받는사람\t연락처');
   for (const title of ['Order/DN', 'Part#', 'Part Desc.', 'Qty', 'Work order', 'DN Level', '보내는곳', '받는사람', '연락처']) {
     assert.ok(out.html.includes('>' + C.escapeHtml(title) + '<o:p></o:p></span></p></th>'), title);
   }
@@ -226,7 +228,8 @@ test('.eml: 보내기 전 메일(X-Unsent), 한글 제목 인코딩, 본문 base
   for (const line of head.split('\r\n')) assert.ok(line.length <= 78, line);
   const html = Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8');
   assert.ok(html.includes(out.html));
-  assert.equal(C.emlFileName(out), '[DN Request] WO-10000001 + 한빛대병원 + 800000001.eml');
+  assert.equal(C.emlFileName(out), 'MR CM 한빛대병원 DN 1개 Part Order 1개.eml');
+  assert.equal(C.emlFileName({ subject: '[DN Request] WO-10000001 + 한빛대병원 + 800000001' }), '[DN Request] WO-10000001 + 한빛대병원 + 800000001.eml');
 });
 
 test('mailto 링크: 받는 사람·참조·제목', () => {
@@ -269,7 +272,18 @@ test('주소록: 그 칸에 많이 쓴 주소부터, 이미 들어 있는 주소
   assert.deepEqual(C.suggestAddresses(undefined, 'to', []), []);
 });
 
-test('기본으로 저장: 요청 엔지니어 주소는 {engineerEmail} 로 되돌린다', () => {
+test('기본으로 저장: 보낸 사람·요청 엔지니어 주소는 {senderEmail}·{engineerEmail} 로 되돌린다', () => {
+  // 보낸 사람 주소 → {senderEmail}
+  assert.equal(C.recipientsToTemplate(['hong@example.com', 'svc@example.com'], 'Hong, Gildong', '{senderEmail}; svc@example.com', 'Hong@example.com'),
+    '{senderEmail}; svc@example.com');
+  // 보낸 사람을 모르면(브라우저) 엔지니어 주소가 {senderEmail} 자리 — 이전 기본값이 {senderEmail} 이면 그대로
+  assert.equal(C.recipientsToTemplate(['Hong, Gildong', 'svc@example.com'], 'Hong, Gildong', '{senderEmail}; svc@example.com', ''),
+    '{senderEmail}; svc@example.com');
+  // 보낸 사람 주소를 몰라 칸에 없었으면 이전 기본값의 {senderEmail} 자리를 그대로 둔다
+  assert.equal(C.recipientsToTemplate('svc@example.com', '', 'a@x.com; {senderEmail}', ''), 'svc@example.com; {senderEmail}');
+  // 둘 다 쓰는 기본값
+  assert.equal(C.recipientsToTemplate(['hong@example.com', 'Hong, Gildong'], 'Hong, Gildong', '{engineerEmail}; {senderEmail}', 'hong@example.com'),
+    '{senderEmail}; {engineerEmail}');
   assert.equal(C.recipientsToTemplate(['Hong, Gildong', 'scm-dl@example.com'], 'hong, gildong', '{engineerEmail}; old@x.com'),
     '{engineerEmail}; scm-dl@example.com');
   // 엔지니어 주소를 몰라 칸에 없었으면 이전 기본값의 {engineerEmail} 자리를 그대로 둔다
@@ -279,14 +293,74 @@ test('기본으로 저장: 요청 엔지니어 주소는 {engineerEmail} 로 되
   assert.equal(C.recipientsToTemplate([], 'Hong, Gildong', ''), '');
 });
 
-test('MR 번호가 비어 있으면 본문 첫 줄(MR 번호)을 넣지 않는다', () => {
+test('MR 번호가 비어 있으면 표 위 MR 번호 줄을 넣지 않는다', () => {
   const { out } = convertSample({ caseNo: '' });
   assert.equal(out.heading, '');
-  assert.ok(out.html.includes('color:#000000;"><table'), '표로 바로 시작');
-  assert.ok(out.text.startsWith('Order/DN\t'), '텍스트도 표부터');
+  assert.ok(!out.html.includes('MR 800000001'));
+  assert.ok(out.html.includes('감사합니다.<o:p></o:p></span></p><table'), '본문 글 다음 바로 표');
+  assert.ok(out.text.startsWith('안녕하세요.\n업무에 노고 많으십니다.\n해당 파트 요청 드립니다.\n감사합니다.\nOrder/DN\t'), '텍스트도');
+  const bare = Object.assign({}, SETTINGS, { intro: '' });
+  const parsed0 = C.parseEmail({ html: S.requestHtml, subject: S.subject });
+  const plain = C.renderEmail(C.createRequest(parsed0, bare), bare);
+  assert.ok(plain.html.includes('color:#000000;"><table'), '본문 글이 없으면 표로 바로 시작');
+  assert.ok(plain.text.startsWith('Order/DN\t'));
   assert.equal(convertSample().out.heading, 'MR 800000001');
   // 첫 줄 양식에 MR 번호 자리가 없으면 그대로
   const s = Object.assign({}, SETTINGS, { headingTemplate: '{hospital} 요청' });
   const parsed = C.parseEmail({ html: S.requestHtml, subject: S.subject });
   assert.equal(C.renderEmail(C.createRequest(parsed, s), s).heading, '한빛대병원 요청');
+});
+
+test('제목: {subject} 는 받은 메일 제목 그대로 (RE:/FW: 는 뗌, 양식에 안 맞아도 씀). 예전 양식도 설정으로 쓸 수 있다', () => {
+  const parse = (subject) => C.createRequest(C.parseEmail({ html: S.requestHtml, subject }), SETTINGS);
+  assert.equal(parse('RE: FW: MR / CM / 한빛대병원 / DN 1개').subject, 'MR / CM / 한빛대병원 / DN 1개');
+  assert.equal(parse('  부품 요청드립니다  ').subject, '부품 요청드립니다');
+  // 제목 칸이 비어 있으면 본문에서 찾은 제목 줄
+  const fromBody = C.createRequest(C.parseEmail({ text: '제목: MR / CM / 한빛대병원 / DN 1개\n' + C.htmlToText(S.requestHtml) }), SETTINGS);
+  assert.equal(fromBody.subject, 'MR / CM / 한빛대병원 / DN 1개');
+  const empty = C.createRequest(C.parseEmail({ text: C.htmlToText(S.requestHtml) }), SETTINGS);
+  assert.equal(empty.subject, '');
+  const out = C.renderEmail(Object.assign(empty, { wo: '1', caseNo: '2' }), SETTINGS);
+  assert.equal(out.subject, '');
+  assert.ok(out.warnings.some((w) => w.msg.startsWith('제목이 비어 있습니다')));
+  const old = Object.assign({}, SETTINGS, { subjectTemplate: '[DN Request] {wo} + {hospital} + {caseNo}' });
+  const { model } = convertSample();
+  assert.equal(C.renderEmail(model, old).subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+});
+
+test('참조: {senderEmail} 는 요청 메일을 보낸 사람, 모르면 요청 엔지니어', () => {
+  const s = Object.assign({}, SETTINGS, { to: 'scm-dl@example.com', cc: '{senderEmail}; Svc.Desk (Team) <svc@example.com>' });
+  const { model } = convertSample();
+  assert.deepEqual(C.renderEmail(model, s).cc, ['Hong, Gildong', 'Svc.Desk (Team) <svc@example.com>']);
+  assert.deepEqual(C.renderEmail(Object.assign({}, model, { senderEmail: 'hong@example.com' }), s).cc,
+    ['hong@example.com', 'Svc.Desk (Team) <svc@example.com>']);
+  assert.equal(C.mergeSettings().cc, '{senderEmail}');
+  assert.equal(C.mergeSettings().subjectTemplate, '{subject}');
+});
+
+test('본문 글: 여러 줄, 빈 줄, "{표}" 줄로 표 위·아래 나누기', () => {
+  const { model } = convertSample();
+  const render = (intro) => C.renderEmail(model, Object.assign({}, SETTINGS, { intro }));
+  // 기본 4줄: 줄마다 단락, 마지막 줄 아래만 간격
+  const def = C.renderEmail(model, SETTINGS);
+  const P = (t, margin) => '<p class="MsoNormal" style="margin:' + margin + ';line-height:normal;"><span style="';
+  assert.ok(def.html.includes(P('안녕하세요.', '0') ) && def.html.indexOf('안녕하세요.') < def.html.indexOf('<table'));
+  const marginsBefore = [...def.html.split('<table')[0].matchAll(/margin:([^;]+);line-height/g)].map((m) => m[1]);
+  assert.deepEqual(marginsBefore, ['0', '0', '0', '0 0 8px 0', '0 0 8px 0'], '4줄 + MR 번호 줄');
+  // {표} 아래 줄은 표 밑으로, 앞뒤 빈 줄은 뺀다. 중간 빈 줄은 빈 단락
+  const r = render('\n안녕하세요.\n\n요청 드립니다.\n\n {표} \n\n감사합니다.\n{wo} / {subject}\n');
+  const [above, below] = r.html.split('</table>');
+  assert.ok(above.includes('안녕하세요.') && above.includes('&nbsp;') && above.includes('요청 드립니다.'));
+  assert.ok(!above.includes('감사합니다.') && !r.html.includes('{표}'));
+  assert.ok(below.includes('margin:10px 0 0 0;line-height:normal;"><span style="' ) && below.indexOf('감사합니다.') < below.indexOf('WO-10000001 / MR / CM / 한빛대병원'));
+  assert.equal(r.text.split('\n').slice(0, 4).join('|'), '안녕하세요.||요청 드립니다.|MR 800000001');
+  assert.ok(r.text.endsWith('\n\n감사합니다.\nWO-10000001 / MR / CM / 한빛대병원 / DN 1개 / Part Order 1개'));
+  // {table} 도 같고, 표 아래만 있어도 된다
+  const t = render('{TABLE}\n감사합니다.');
+  assert.ok(t.html.split('</table>')[1].includes('감사합니다.') && !t.html.split('<table')[0].includes('감사합니다.'));
+  assert.ok(t.text.startsWith('MR 800000001\nOrder/DN'));
+  // 한 줄짜리 예전 인사말은 예전과 같은 모양
+  const one = render('안녕하세요, 아래와 같이 DN 요청드립니다.');
+  assert.ok(one.html.includes('margin:0 0 8px 0;line-height:normal;"><span style="' + one.html.split('<span style="')[1].split('"')[0] + '">안녕하세요, 아래와 같이 DN 요청드립니다.'));
+  assert.equal(C.bodyLines('', {}).before.length, 0);
 });

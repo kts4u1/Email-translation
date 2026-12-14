@@ -39,14 +39,21 @@ namespace DnRequest
             "; ============================================================",
             "",
             "[Mail]",
-            "; 받는 사람 / 참조 - 세미콜론(;)으로 구분. 메일 주소 또는 Outlook 주소록의 표시 이름",
-            "; {engineerEmail} = 요청한 엔지니어 (아래 엔지니어 목록의 메일, 없으면 요청 메일을 보낸 사람)",
+            "; 이 칸들은 아이콘 메뉴의 [설정...] 창에서도 고칠 수 있습니다.",
+            "; 받는 사람 / 참조 - 세미콜론(;)으로 구분. 메일 주소, \"표시 이름 <메일 주소>\" 또는 Outlook 주소록의 표시 이름",
+            ";   {senderEmail}   = 요청 메일을 보낸 사람",
+            ";   {engineerEmail} = 요청한 엔지니어 (아래 엔지니어 목록의 메일, 없으면 요청 메일을 보낸 사람)",
             "To =",
-            "Cc = {engineerEmail}",
-            "; 제목 / 본문 첫 줄 / 인사말 - {wo} {caseNo} {hospital} {modality} {engineer} {engineerEmail}",
-            "Subject = [DN Request] {wo} + {hospital} + {caseNo}",
+            "Cc = {senderEmail}",
+            "; 제목 - {subject} = 받은 요청 메일의 제목 (RE:/FW: 는 뗌)",
+            ";   그 밖에 {wo} {caseNo} {hospital} {modality} {engineer} {engineerEmail} {senderEmail}",
+            ";   예전 양식: [DN Request] {wo} + {hospital} + {caseNo}",
+            "Subject = {subject}",
+            "; 표 위 한 줄 - MR 번호({caseNo})가 비어 있으면 넣지 않음",
             "Heading = {modality} {caseNo}",
-            "Intro =",
+            "; 본문 글 - \\n 이 줄바꿈. {표} 만 있는 줄을 넣으면 그 아래 줄은 표 밑에 들어감",
+            ";   예) 안녕하세요.\\n해당 파트 요청 드립니다.\\n{표}\\n감사합니다.",
+            "Intro = 안녕하세요.\\n업무에 노고 많으십니다.\\n해당 파트 요청 드립니다.\\n감사합니다.",
             "",
             "[Engineers]",
             "; 이름 = 휴대폰 | 메일 또는 Outlook 표시 이름",
@@ -132,7 +139,7 @@ namespace DnRequest
                         else if (k == "cc") c.Cc = value;
                         else if (k == "subject") c.SubjectTemplate = value;
                         else if (k == "heading") c.HeadingTemplate = value;
-                        else if (k == "intro") c.Intro = value;
+                        else if (k == "intro") c.Intro = UnescapeLines(value);
                         else Unknown(s, lineNo, key);
                         break;
                     case "engineers":
@@ -185,6 +192,27 @@ namespace DnRequest
             }
             if (sawDnLevel) c.DnLevelMap = dnLevels;
             return s;
+        }
+
+        /// <summary>설정 창의 메일 양식(받는 사람·참조·제목·본문 글)을 설정 파일 내용에 적음. 나머지 내용·설명은 그대로</summary>
+        public static string SetMail(string text, string to, string cc, string subject, string intro)
+        {
+            text = SetValue(text, "Mail", "To", string.Join("; ", Converter.SplitRecipients(to)));
+            text = SetValue(text, "Mail", "Cc", string.Join("; ", Converter.SplitRecipients(cc)));
+            text = SetValue(text, "Mail", "Subject", Converter.OneLine(subject));
+            return SetValue(text, "Mail", "Intro", EscapeLines((intro ?? "").TrimEnd()));
+        }
+
+        /// <summary>여러 줄 값 → 한 줄 (줄바꿈은 \n)</summary>
+        public static string EscapeLines(string v)
+        {
+            return (v ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n");
+        }
+
+        /// <summary>한 줄 값의 \n → 줄바꿈</summary>
+        public static string UnescapeLines(string v)
+        {
+            return (v ?? "").Replace("\\n", "\n");
         }
 
         private static string Unquote(string v)

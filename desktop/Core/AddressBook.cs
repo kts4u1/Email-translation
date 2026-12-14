@@ -21,6 +21,7 @@ namespace DnRequest
     public static class AddressBook
     {
         public const string EngineerToken = "{engineerEmail}";
+        public const string SenderToken = "{senderEmail}";
 
         private static List<string> List(IEnumerable<string> v) => Converter.SplitRecipients(string.Join(";", v ?? Enumerable.Empty<string>()));
 
@@ -65,15 +66,33 @@ namespace DnRequest
         }
 
         /// <summary>
-        /// 지금 받는 사람·참조 → 설정에 저장할 기본값. 요청 엔지니어 주소는 {engineerEmail} 로 되돌린다
-        /// (엔지니어 주소를 몰라 빠져 있었으면 이전 기본값의 {engineerEmail} 자리를 그대로 둔다)
+        /// 지금 받는 사람·참조 → 설정에 저장할 기본값. 보낸 사람·요청 엔지니어 주소는 {senderEmail}·{engineerEmail} 로 되돌린다
+        /// (둘이 같은 주소면 이전 기본값에 있던 쪽. 주소를 몰라 빠져 있었으면 이전 기본값의 그 자리를 그대로 둔다)
         /// </summary>
-        public static string ToTemplate(IEnumerable<string> list, string engineerEmail, string previous)
+        public static string ToTemplate(IEnumerable<string> list, string engineerEmail, string previous, string senderEmail = "")
         {
+            var prev = Converter.SplitRecipients(previous);
             string eng = Converter.OneLine(engineerEmail).ToLowerInvariant();
-            var output = List(list).Select(a => eng.Length > 0 && a.ToLowerInvariant() == eng ? EngineerToken : a).ToList();
-            int at = Converter.SplitRecipients(previous).IndexOf(EngineerToken);
-            if (eng.Length == 0 && at >= 0 && !output.Contains(EngineerToken)) output.Insert(Math.Min(at, output.Count), EngineerToken);
+            string sender = Converter.OneLine(senderEmail).ToLowerInvariant();
+            var pairs = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>(EngineerToken, eng),
+                new KeyValuePair<string, string>(SenderToken, sender.Length > 0 ? sender : eng),
+            };
+            if (prev.Contains(SenderToken) && !prev.Contains(EngineerToken)) pairs.Reverse();
+            var output = List(list).Select(a =>
+            {
+                foreach (var p in pairs)
+                {
+                    if (p.Value.Length > 0 && a.ToLowerInvariant() == p.Value) return p.Key;
+                }
+                return a;
+            }).ToList();
+            foreach (var p in pairs)
+            {
+                int at = prev.IndexOf(p.Key);
+                if (p.Value.Length == 0 && at >= 0 && !output.Contains(p.Key)) output.Insert(Math.Min(at, output.Count), p.Key);
+            }
             return string.Join("; ", List(output));
         }
     }

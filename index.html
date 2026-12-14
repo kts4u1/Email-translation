@@ -108,7 +108,7 @@
   <!-- 1. 원본 -->
   <section class="card">
     <h2><span class="n">1</span>요청 메일 붙여넣기</h2>
-    <label for="srcSubject">원본 메일 제목 (선택 — 모달리티·병원명·개수 확인에 사용)</label>
+    <label for="srcSubject">원본 메일 제목 (새 메일 제목으로 그대로 씀 · 모달리티·병원명·개수 확인에도 사용)</label>
     <input type="text" id="srcSubject" placeholder="예: MR / CM / 병원명 / DN 1개 / Part Order 1개">
     <div class="subject-info" id="subjectInfo"></div>
     <label for="src" style="margin-top:8px">원본 메일 본문</label>
@@ -207,8 +207,8 @@
         <textarea id="s_to" rows="2" placeholder="예: ups-team@example.com; Lastname, Firstname"></textarea>
       </div>
       <div class="full">
-        <label for="s_cc">참조 (Cc) — {engineerEmail} 자리에 요청 엔지니어가 들어갑니다</label>
-        <textarea id="s_cc" rows="2" placeholder="예: {engineerEmail}; scm-dl@example.com; service-mailbox@example.com"></textarea>
+        <label for="s_cc">참조 (Cc) — {senderEmail} = 요청 메일을 보낸 사람 (여기서는 아래 엔지니어 메일), {engineerEmail} = 요청 엔지니어</label>
+        <textarea id="s_cc" rows="2" placeholder="예: {senderEmail}; Service Team &lt;service-mailbox@example.com&gt;"></textarea>
       </div>
       <div class="full">
         <label for="s_engineers">엔지니어 목록 — 한 줄에 한 명: 이름 | 휴대폰 | 메일 또는 Outlook 표시 이름</label>
@@ -222,9 +222,12 @@
         <label for="s_catalog">부품 공식 명칭 (선택) — 12NC | Part Desc.</label>
         <textarea id="s_catalog" rows="3" placeholder="453500000000 | FRU, ds EXAMPLE PART"></textarea>
       </div>
-      <div><label for="s_subject">제목 양식</label><input type="text" id="s_subject"></div>
-      <div><label for="s_heading">본문 첫 줄 양식</label><input type="text" id="s_heading"></div>
-      <div><label for="s_intro">인사말 (본문 맨 위, 선택)</label><input type="text" id="s_intro" placeholder="예: 안녕하세요, 아래와 같이 DN 요청드립니다."></div>
+      <div><label for="s_subject">제목 양식 ({subject} = 받은 메일 제목)</label><input type="text" id="s_subject" placeholder="{subject}"></div>
+      <div><label for="s_heading">표 위 한 줄 (MR 번호가 없으면 넣지 않음)</label><input type="text" id="s_heading"></div>
+      <div class="full">
+        <label for="s_intro">본문 글 (한 줄이 한 단락 · 모두 표 위, "{표}" 만 있는 줄 아래는 표 밑으로)</label>
+        <textarea id="s_intro" rows="5" placeholder="안녕하세요.&#10;업무에 노고 많으십니다.&#10;해당 파트 요청 드립니다.&#10;감사합니다."></textarea>
+      </div>
       <div><label for="s_defaultModality">기본 모달리티 (원본 제목이 없을 때)</label><input type="text" id="s_defaultModality"></div>
       <div><label for="s_orderLevel">Order 행 DN Level</label><input type="text" id="s_orderLevel"></div>
       <div><label for="s_orderSuffix">Order 행 보내는곳 뒤에 붙일 말</label><input type="text" id="s_orderSuffix"></div>
@@ -232,7 +235,7 @@
         <label class="check"><input type="checkbox" id="s_normalize"> 보내는곳 띄어쓰기 정리 (7 동 1 층 → 7동 1층)</label>
         <label class="check"><input type="checkbox" id="s_split"> DN 표와 Order 표를 나눠서 표시</label>
       </div>
-      <p class="hint full">사용 가능한 자리표시자: {wo} {caseNo} {hospital} {modality} {engineer} {engineerEmail}</p>
+      <p class="hint full">사용 가능한 자리표시자: {subject}(받은 메일 제목) {senderEmail}(요청 메일을 보낸 사람, 모르면 엔지니어) {engineerEmail} {wo} {caseNo} {hospital} {modality} {engineer}</p>
     </div>
     <div class="foot">
       <button type="button" class="primary" id="btnSaveSettings">저장</button>
@@ -619,8 +622,8 @@
     const r = state.rendered;
     const eng = state.model.engineerEmail;
     const s = Object.assign({}, state.settings, {
-      to: C.recipientsToTemplate(r.to, eng, state.settings.to),
-      cc: C.recipientsToTemplate(r.cc, eng, state.settings.cc),
+      to: C.recipientsToTemplate(r.to, eng, state.settings.to, state.model.senderEmail),
+      cc: C.recipientsToTemplate(r.cc, eng, state.settings.cc, state.model.senderEmail),
     });
     saveSettings(s);
     state.rcpt = { to: null, cc: null };

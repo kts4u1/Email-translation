@@ -90,7 +90,7 @@ try {
   assert.deepEqual(result.fieldsVba, result.fieldsJs, 'htmlfile 로 읽은 항목 = converter.js');
   assert.equal(Object.keys(result.fieldsVba).length, 17);
   assert.equal(result.subject, result.expectedSubject);
-  assert.equal(result.subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(result.subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목 = 받은 메일 제목');
   assert.ok(result.bodyHasTable, '초안 본문에 converter.js 와 같은 표');
   assert.deepEqual(result.to, ['ups-team@example.com']);
   assert.deepEqual(result.cc, ['Hong, Gildong']);

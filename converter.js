@@ -21,10 +21,11 @@
   // ---------------------------------------------------------------------------
   const DEFAULT_SETTINGS = {
     to: '',                                   // 받는 사람 (세미콜론 구분)
-    cc: '{engineerEmail}',                    // 참조 — {engineerEmail} = 요청 엔지니어
-    subjectTemplate: '[DN Request] {wo} + {hospital} + {caseNo}',
-    headingTemplate: '{modality} {caseNo}',   // 본문 첫 줄 (예: "MR 800000001")
-    intro: '',                                // 본문 맨 위 인사말 (선택)
+    cc: '{senderEmail}',                      // 참조 — {senderEmail} = 요청 메일을 보낸 사람 (모르면 요청 엔지니어)
+    subjectTemplate: '{subject}',             // {subject} = 받은 요청 메일의 제목 (예: "MR / CM / 병원 / DN 1개 / Part Order 1개")
+    headingTemplate: '{modality} {caseNo}',   // 표 위 한 줄 (예: "MR 800000001") — MR 번호가 없으면 넣지 않음
+    // 본문 글 (여러 줄). 기본은 모두 표 위. "{표}" 만 있는 줄을 넣으면 그 자리에 표가 들어가고 아래 줄은 표 밑으로
+    intro: '안녕하세요.\n업무에 노고 많으십니다.\n해당 파트 요청 드립니다.\n감사합니다.',
     defaultModality: 'MR',
     dnLevelMap: { NDAM: '명일 NDAM', NDPM: '명일 NDPM' },
     orderDnLevel: '{modality}',               // Order 행의 DN Level 칸
@@ -289,10 +290,15 @@
   // 원본 제목: "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개"
   const SUBJECT_RE = /^([A-Z]{2,4})\s*\/\s*([A-Za-z]{2,6})\s*\/\s*([^\/\t]+?)\s*\/(.*)$/;
 
-  function parseSubject(line) {
-    const s = oneLine(line)
+  // 메일 제목 한 줄: "제목:" 과 앞의 RE: / FW: 따위를 뗀다
+  function cleanSubject(line) {
+    return oneLine(line)
       .replace(/^(제목|subject)\s*[:：]\s*/i, '')
       .replace(/^(?:(?:re|fw|fwd|회신|전달)\s*[:：]\s*)+/i, '');
+  }
+
+  function parseSubject(line) {
+    const s = cleanSubject(line);
     const m = s.match(SUBJECT_RE);
     if (!m || matchField(s)) return null;
     const tail = m[4];
@@ -331,7 +337,9 @@
       (opts.subject && parseSubject(opts.subject)) ||
       findSubject(text) ||
       (html ? findSubject(htmlToText(html)) : null);
-    return { source: best.source, fields: best.fields, subject };
+    // 원본 제목 그대로 ({subject}). 양식에 맞지 않는 제목이어도 쓴다
+    const subjectText = cleanSubject(opts.subject) || (subject ? subject.raw : '');
+    return { source: best.source, fields: best.fields, subject, subjectText };
   }
 
   // ---------------------------------------------------------------------------
@@ -507,6 +515,8 @@
     return {
       wo: '',
       caseNo: '',
+      subject: (parsed && parsed.subjectText) || '',
+      senderEmail: '',
       modality,
       hospital,
       engineer: eng.name,
@@ -621,14 +631,21 @@
       .map((e) => e.addr);
   }
 
-  // 지금 받는 사람·참조 → 설정에 저장할 기본값. 요청 엔지니어 주소는 {engineerEmail} 로 되돌린다
-  // (엔지니어 주소를 몰라 빠져 있었으면 이전 기본값의 {engineerEmail} 자리를 그대로 둔다)
-  function recipientsToTemplate(list, engineerEmail, previous) {
+  // 지금 받는 사람·참조 → 설정에 저장할 기본값. 보낸 사람·요청 엔지니어 주소는 {senderEmail}·{engineerEmail} 로 되돌린다
+  // (둘이 같은 주소면 이전 기본값에 있던 쪽. 주소를 몰라 빠져 있었으면 이전 기본값의 그 자리를 그대로 둔다)
+  function recipientsToTemplate(list, engineerEmail, previous, senderEmail) {
+    const prev = toList(previous);
     const eng = oneLine(engineerEmail).toLowerCase();
-    const token = '{engineerEmail}';
-    const out = toList(list).map((a) => (eng && a.toLowerCase() === eng ? token : a));
-    const at = toList(previous).indexOf(token);
-    if (!eng && at >= 0 && !out.includes(token)) out.splice(Math.min(at, out.length), 0, token);
+    const pairs = [['{engineerEmail}', eng], ['{senderEmail}', oneLine(senderEmail).toLowerCase() || eng]];
+    if (prev.includes('{senderEmail}') && !prev.includes('{engineerEmail}')) pairs.reverse();
+    const out = toList(list).map((a) => {
+      const hit = pairs.find((p) => p[1] && a.toLowerCase() === p[1]);
+      return hit ? hit[0] : a;
+    });
+    for (const [token, addr] of pairs) {
+      const at = prev.indexOf(token);
+      if (!addr && at >= 0 && !out.includes(token)) out.splice(Math.min(at, out.length), 0, token);
+    }
     return toList(out).join('; ');
   }
 
@@ -638,22 +655,46 @@
       .join('\n');
   }
 
+  // 본문 글(여러 줄) → 표 위 줄 / 표 아래 줄. "{표}" 만 있는 줄이 표 자리. 앞뒤 빈 줄은 뺀다
+  const BODY_MARK_RE = /^[ \t]*\{(?:표|table)\}[ \t]*$/i;
+  function bodyLines(tpl, vars) {
+    const before = [];
+    const after = [];
+    let target = before;
+    for (const line of String(tpl || '').split(/\r\n|\r|\n/)) {
+      if (target === before && BODY_MARK_RE.test(line)) {
+        target = after;
+        continue;
+      }
+      target.push(fillTemplate(line, vars));
+    }
+    const trim = (a) => {
+      while (a.length && !a[0]) a.shift();
+      while (a.length && !a[a.length - 1]) a.pop();
+      return a;
+    };
+    return { before: trim(before), after: trim(after) };
+  }
+
   function renderEmail(model, settings) {
     const s = mergeSettings(settings);
     const m = model || {};
     const wo = normalizeWO(m.wo);
     const caseNo = oneLine(m.caseNo);
+    const engineerEmail = oneLine(m.engineerEmail);
     const vars = {
       wo, caseNo,
+      subject: oneLine(m.subject),
       hospital: oneLine(m.hospital),
       modality: oneLine(m.modality),
       engineer: oneLine(m.engineer),
-      engineerEmail: oneLine(m.engineerEmail),
+      engineerEmail,
+      senderEmail: oneLine(m.senderEmail) || engineerEmail,
     };
     const subject = fillTemplate(s.subjectTemplate, vars);
-    // 본문 첫 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
+    // 표 위 한 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
     const heading = !caseNo && /\{caseNo\}/.test(s.headingTemplate || '') ? '' : fillTemplate(s.headingTemplate, vars);
-    const intro = fillTemplate(s.intro, vars);
+    const body = bodyLines(s.intro, vars);
     const to = splitRecipients(fillTemplate(s.to, vars));
     const cc = splitRecipients(fillTemplate(s.cc, vars));
 
@@ -673,21 +714,25 @@
       : [rows];
     const note = cleanText(m.note);
 
+    // 빈 줄은 &nbsp; 단락. 표 위 마지막 줄 아래, 표 아래 첫 줄 위에만 간격
+    const lineHtml = (t, margin) => para(t ? escapeHtml(t) : '&nbsp;', margin);
     let html = '<div style="font-family:' + FONT + ';font-size:10pt;color:#000000;">';
-    if (intro) html += para(escapeHtml(intro), '0 0 8px 0');
+    html += body.before.map((t, i) => lineHtml(t, i === body.before.length - 1 ? '0 0 8px 0' : '0')).join('');
     if (heading) html += para(escapeHtml(heading), '0 0 8px 0');
     html += groups.map(renderTableHtml).join('<br>');
     if (note) html += para('요청사항: ' + escapeHtml(note).replace(/\n/g, '<br>'), '10px 0 0 0');
+    html += body.after.map((t, i) => lineHtml(t, i === 0 ? '10px 0 0 0' : '0')).join('');
     html += '</div>';
 
-    const text = [intro, heading].filter(Boolean)
+    const text = body.before.concat(heading ? [heading] : [])
       .concat(groups.map(renderTableText).join('\n\n'))
       .concat(note ? ['', '요청사항: ' + note] : [])
+      .concat(body.after.length ? [''].concat(body.after) : [])
       .join('\n');
 
     return {
       subject, to, cc, heading, html, text, rows,
-      warnings: validate(m, { wo, caseNo, rows, to, cc, engineerEmail: vars.engineerEmail }),
+      warnings: validate(m, { wo, caseNo, rows, to, cc, subject, engineerEmail }),
     };
   }
 
@@ -696,7 +741,8 @@
     const add = (level, msg) => w.push({ level, msg });
     if (!r.wo) add('error', 'Work order 번호가 없습니다. 원본 메일에 없는 값이므로 직접 입력하세요.');
     else if (!/^WO-\d+$/.test(r.wo)) add('warn', 'Work order 형식을 확인하세요: ' + r.wo);
-    if (!r.caseNo) add('warn', 'MR 번호(본문 첫 줄·제목 끝 번호)가 비어 있습니다.');
+    if (!r.caseNo) add('warn', 'MR 번호가 비어 있습니다.');
+    if (!r.subject) add('warn', '제목이 비어 있습니다. 원본 메일 제목을 1번 칸에 넣거나 설정의 제목 양식을 확인하세요.');
     if (!oneLine(m.hospital)) add('warn', '병원명을 찾지 못했습니다.');
     if (!oneLine(m.engineer)) add('error', 'Engineer(받는사람)를 찾지 못했습니다.');
     if (!oneLine(m.phone)) add('error', '받는사람 연락처가 없습니다. 원본에는 고객 연락처만 있으므로 엔지니어 휴대폰을 입력하거나 설정의 엔지니어 목록에 등록하세요.');
@@ -754,7 +800,8 @@
     const angle = e.match(/^(.*)<([^<>@\s]+@[^<>\s]+)>$/);
     if (angle) {
       const name = angle[1].trim().replace(/^"|"$/g, '');
-      return name ? encodeWords(/[",;]/.test(name) && /^[\x20-\x7e]*$/.test(name) ? '"' + name.replace(/"/g, '') + '"' : name) + ' <' + angle[2] + '>' : angle[2];
+      // 괄호·점 같은 특수문자가 있는 이름은 따옴표로 (예: "Svc.Desk (Team)")
+      return name ? encodeWords(/[()<>[\]:;@\\,."]/.test(name) && /^[\x20-\x7e]*$/.test(name) ? '"' + name.replace(/"/g, '') + '"' : name) + ' <' + angle[2] + '>' : angle[2];
     }
     if (/^[^\s@]+@[^\s@]+$/.test(e)) return e;
     // 이름만 있는 경우 (Outlook 이 주소록에서 확인)
@@ -793,7 +840,7 @@
     DEFAULT_SETTINGS, SOURCE_FIELDS, MISSING_INFO, COLUMNS,
     mergeSettings, parseEmail, parseRows, htmlToRows, htmlToText, textToRows, parseSubject,
     parseParts, normalizeLocation, shortHospital, normalizeWO, splitNamePhone, formatPhone,
-    lookupEngineer, mapDnLevel, fillTemplate, splitRecipients, recordAddresses, suggestAddresses, recipientsToTemplate,
+    lookupEngineer, mapDnLevel, fillTemplate, splitRecipients, recordAddresses, suggestAddresses, recipientsToTemplate, cleanSubject, bodyLines,
     createRequest, renderEmail, buildEml, emlFileName, buildMailto, escapeHtml, cleanText,
   };
 });

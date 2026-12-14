@@ -87,6 +87,7 @@ namespace DnRequest.Tests
             model.Wo = Str(r, "wo");
             model.CaseNo = Str(r, "caseNo");
             if (r.ContainsKey("phone")) model.Phone = Str(r, "phone");
+            if (r.ContainsKey("senderEmail")) model.SenderEmail = Str(r, "senderEmail");
             bool placeholders = r.TryGetPropertyValue("placeholders", out var ph) && ph != null && ph.GetValue<bool>();
             var outp = Converter.RenderEmail(model, settings, placeholders);
             return new JsonObject
@@ -96,6 +97,7 @@ namespace DnRequest.Tests
                 ["subject"] = Subject(parsed.Subject),
                 ["model"] = new JsonObject
                 {
+                    ["subject"] = model.Subject,
                     ["modality"] = model.Modality,
                     ["hospital"] = model.Hospital,
                     ["engineer"] = model.Engineer,
@@ -139,7 +141,8 @@ namespace DnRequest.Tests
             }
             var templates = new JsonArray();
             foreach (var t in r["template"].AsArray())
-                templates.Add((JsonNode)AddressBook.ToTemplate(Strings(t["list"]), t["engineerEmail"]?.GetValue<string>() ?? "", t["previous"]?.GetValue<string>() ?? ""));
+                templates.Add((JsonNode)AddressBook.ToTemplate(Strings(t["list"]), t["engineerEmail"]?.GetValue<string>() ?? "", t["previous"]?.GetValue<string>() ?? "",
+                    t["senderEmail"]?.GetValue<string>() ?? ""));
             return new JsonObject
             {
                 ["book"] = new JsonArray(book.Select(e => (JsonNode)new JsonObject { ["addr"] = e.Addr, ["to"] = e.To, ["cc"] = e.Cc, ["last"] = e.Last }).ToArray()),

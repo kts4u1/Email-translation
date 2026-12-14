@@ -16,6 +16,8 @@ namespace DnRequest
     {
         public string Modality = "", CallType = "", Hospital = "";
         public int? DnCount, OrderCount;
+        /// <summary>RE: / FW: 따위를 뗀 제목 한 줄</summary>
+        public string Raw = "";
     }
 
     public sealed class Part
@@ -32,6 +34,8 @@ namespace DnRequest
     public sealed class RequestModel
     {
         public string Wo = "", CaseNo = "", Modality = "", Hospital = "", Engineer = "", Phone = "", EngineerEmail = "", Note = "";
+        /// <summary>받은 요청 메일의 제목 ({subject}) / 요청 메일을 보낸 사람 ({senderEmail})</summary>
+        public string Subject = "", SenderEmail = "";
         public List<RequestRow> Rows = new List<RequestRow>();
         public int? ExpectedDn, ExpectedOrder;
     }
@@ -41,6 +45,8 @@ namespace DnRequest
         public string Source = "none";
         public Dictionary<string, string> Fields = new Dictionary<string, string>();
         public SubjectInfo Subject;
+        /// <summary>원본 제목 그대로 (양식에 맞지 않아도)</summary>
+        public string SubjectText = "";
     }
 
     public sealed class Engineer
@@ -51,10 +57,12 @@ namespace DnRequest
     public sealed class ConverterSettings
     {
         public string To = "";
-        public string Cc = "{engineerEmail}";
-        public string SubjectTemplate = "[DN Request] {wo} + {hospital} + {caseNo}";
+        public string Cc = "{senderEmail}";
+        public string SubjectTemplate = "{subject}";
         public string HeadingTemplate = "{modality} {caseNo}";
-        public string Intro = "";
+        /// <summary>본문 글 (여러 줄). "{표}" 만 있는 줄이 표 자리</summary>
+        public string Intro = DefaultIntro;
+        public const string DefaultIntro = "안녕하세요.\n업무에 노고 많으십니다.\n해당 파트 요청 드립니다.\n감사합니다.";
         public string DefaultModality = "MR";
         public List<KeyValuePair<string, string>> DnLevelMap = new List<KeyValuePair<string, string>>
         {
@@ -414,11 +422,17 @@ namespace DnRequest
         }
 
         // 원본 제목: "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개"
-        public static SubjectInfo ParseSubject(string line)
+        /// <summary>메일 제목 한 줄: "제목:" 과 앞의 RE: / FW: 따위를 뗀다</summary>
+        public static string CleanSubject(string line)
         {
             string s = OneLine(line);
             s = JsRegex.Replace(s, @"^(제목|subject)\s*[:：]\s*", "", "i", false);
-            s = JsRegex.Replace(s, @"^(?:(?:re|fw|fwd|회신|전달)\s*[:：]\s*)+", "", "i", false);
+            return JsRegex.Replace(s, @"^(?:(?:re|fw|fwd|회신|전달)\s*[:：]\s*)+", "", "i", false);
+        }
+
+        public static SubjectInfo ParseSubject(string line)
+        {
+            string s = CleanSubject(line);
             var m = JsRegex.Match(@"^([A-Z]{2,4})\s*\/\s*([A-Za-z]{2,6})\s*\/\s*([^\/\t]+?)\s*\/(.*)$", s);
             if (!m.Success || MatchField(s) != null) return null;
             string tail = m.Groups[4].Value;
@@ -426,6 +440,7 @@ namespace DnRequest
             var order = JsRegex.Match(@"order\s*(\d+)", tail, "i");
             return new SubjectInfo
             {
+                Raw = s,
                 Modality = m.Groups[1].Value.ToUpperInvariant(),
                 CallType = m.Groups[2].Value.ToUpperInvariant(),
                 Hospital = JsTrim(m.Groups[3].Value),
@@ -459,6 +474,8 @@ namespace DnRequest
             best.Subject = (!string.IsNullOrEmpty(subject) ? ParseSubject(subject) : null)
                 ?? FindSubject(text)
                 ?? (html.Length > 0 ? FindSubject(HtmlToText(html)) : null);
+            string own = CleanSubject(subject);
+            best.SubjectText = own.Length > 0 ? own : best.Subject?.Raw ?? "";
             return best;
         }
 
@@ -662,6 +679,7 @@ namespace DnRequest
 
             var model = new RequestModel
             {
+                Subject = parsed?.SubjectText ?? "",
                 Modality = modality,
                 Hospital = hospital,
                 Engineer = eng.Item1,
@@ -760,24 +778,29 @@ namespace DnRequest
             {
                 if (wo.Length == 0) wo = PlaceholderWo;
             }
+            string engineerEmail = OneLine(m.EngineerEmail);
+            string senderEmail = OneLine(m.SenderEmail);
             var vars = new Dictionary<string, string>
             {
                 { "wo", wo },
                 { "caseNo", caseNo },
+                { "subject", OneLine(m.Subject) },
                 { "hospital", OneLine(m.Hospital) },
                 { "modality", OneLine(m.Modality) },
                 { "engineer", OneLine(m.Engineer) },
-                { "engineerEmail", OneLine(m.EngineerEmail) },
+                { "engineerEmail", engineerEmail },
+                // 요청 메일을 보낸 사람 (모르면 요청 엔지니어)
+                { "senderEmail", senderEmail.Length > 0 ? senderEmail : engineerEmail },
             };
             var outp = new RenderedEmail
             {
                 Subject = FillTemplate(s.SubjectTemplate, vars),
-                // 본문 첫 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
+                // 표 위 한 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
                 Heading = caseNo.Length == 0 && (s.HeadingTemplate ?? "").Contains("{caseNo}") ? "" : FillTemplate(s.HeadingTemplate, vars),
                 To = SplitRecipients(FillTemplate(s.To, vars)),
                 Cc = SplitRecipients(FillTemplate(s.Cc, vars)),
             };
-            string intro = FillTemplate(s.Intro, vars);
+            var body = BodyLines(s.Intro, vars);
             outp.Rows = m.Rows.Select(r => new RenderedRow
             {
                 Type = OneLine(r.Type),
@@ -798,14 +821,58 @@ namespace DnRequest
 
             Func<string, string> cell = EscapeHtml;
             var html = new StringBuilder("<div style=\"font-family:" + Font + ";font-size:10pt;color:#000000;\">");
-            if (intro.Length > 0) html.Append(Para(EscapeHtml(intro), "0 0 8px 0", false));
+            // 빈 줄은 &nbsp; 단락. 표 위 마지막 줄 아래, 표 아래 첫 줄 위에만 간격
+            for (int i = 0; i < body.Item1.Count; i++)
+                html.Append(LinePara(body.Item1[i], i == body.Item1.Count - 1 ? "0 0 8px 0" : "0"));
             if (outp.Heading.Length > 0) html.Append(Para(cell(outp.Heading), "0 0 8px 0", false));
             html.Append(string.Join("<br>", groups.Select(g => RenderTable(g, cell))));
             if (note.Length > 0)
                 html.Append(Para("요청사항: " + EscapeHtml(note).Replace("\n", "<br>"), "10px 0 0 0", false));
+            for (int i = 0; i < body.Item2.Count; i++)
+                html.Append(LinePara(body.Item2[i], i == 0 ? "10px 0 0 0" : "0"));
             html.Append("</div>");
             outp.Html = html.ToString();
             return outp;
+        }
+
+        private static string LinePara(string t, string margin)
+        {
+            return Para(t.Length > 0 ? EscapeHtml(t) : "&nbsp;", margin, false);
+        }
+
+        private const string BodyMarkRe = @"^[ \t]*\{(?:표|table)\}[ \t]*$";
+
+        /// <summary>본문 글(여러 줄) → (표 위 줄, 표 아래 줄). "{표}" 만 있는 줄이 표 자리. 앞뒤 빈 줄은 뺀다</summary>
+        public static Tuple<List<string>, List<string>> BodyLines(string tpl, IDictionary<string, string> vars)
+        {
+            var before = new List<string>();
+            var after = new List<string>();
+            var target = before;
+            foreach (var line in (tpl ?? "").Split(LineBreaks, StringSplitOptions.None))
+            {
+                if (target == before && JsRegex.Test(BodyMarkRe, line, "i"))
+                {
+                    target = after;
+                    continue;
+                }
+                target.Add(FillTemplate(line, vars));
+            }
+            return Tuple.Create(TrimBlank(before), TrimBlank(after));
+        }
+
+        private static List<string> TrimBlank(List<string> a)
+        {
+            int first = 0, last = a.Count - 1;
+            while (first <= last && a[first].Length == 0) first++;
+            while (last >= first && a[last].Length == 0) last--;
+            return a.GetRange(first, last - first + 1);
+        }
+
+        /// <summary>"표시 이름 &lt;메일 주소&gt;" 는 메일 주소만 (Outlook 이 주소록에서 찾아 이름을 보여 줌)</summary>
+        public static string RecipientAddress(string v)
+        {
+            var m = JsRegex.Match(@"<\s*([^<>\s@]+@[^<>\s]+)\s*>\s*$", v ?? "");
+            return m.Success ? m.Groups[1].Value : JsTrim(v ?? "");
         }
 
         /// <summary>메일 제목·본문에 WO 번호가 적혀 있으면 사용</summary>

@@ -20,10 +20,8 @@ Private Const REG_APP As String = "DNRequestAuto"
 Private Const OL_MAIL As Long = 43
 Private Const OL_INSPECTOR As Long = 35
 
-' 원본에 없어 비워 둔 값 (보내기 전에 확인하도록 노란색으로 표시)
-Private Const PH_WO As String = "WO-________"
-Private Const PH_CASE As String = "_________"
-Private Const PH_PHONE As String = "010-____-____"
+' 원본에 없어 비워 둔 Work order: 초안에서 번호만 이어서 적도록 "WO-" 만 넣음 (MR 번호·연락처는 비워 둠)
+Private Const PH_WO As String = "WO-"
 
 Private Const FONT_CSS As String = "'맑은 고딕','Malgun Gothic',Arial,sans-serif"
 ' 한글 글꼴까지 고정 (Word 는 한글 글꼴을 따로 정함. 안 하면 굴림 등으로 바뀜)
@@ -80,16 +78,18 @@ Public Function DNRequest_SharedInboxItems() As Object
     If Not (fld Is Nothing) Then Set DNRequest_SharedInboxItems = fld.Items
 End Function
 
-' Application_ItemSend 에서 호출: 빈칸(____)이 남은 DN Request 를 보내려 하면 한 번 더 확인
+' Application_ItemSend 에서 호출: 표의 Work order 가 "WO-" 만 있는 DN Request 를 보내려 하면 한 번 더 확인 (예전 제목 양식이면 제목의 번호도)
 Public Sub DNRequest_CheckBeforeSend(ByVal itm As Object, ByRef Cancel As Boolean)
-    Dim subj As String, body As String, answer As Long
+    Dim subj As String, body As String, oldStyle As Boolean, answer As Long
     On Error Resume Next
     If itm.Class <> OL_MAIL Then Exit Sub
     subj = itm.Subject
-    If InStr(1, subj, "[DN Request]", vbTextCompare) = 0 Then Exit Sub
-    body = itm.HTMLBody
-    If InStr(1, subj, PH_WO) > 0 Or InStr(1, subj, PH_CASE) > 0 Or InStr(1, body, PH_WO) > 0 Or InStr(1, body, PH_PHONE) > 0 Then
-        answer = MsgBox("빈칸(____)이 남아 있습니다." & vbLf & "Work order / MR 번호 / 연락처를 확인하세요." & vbLf & vbLf & "그래도 보낼까요?", vbYesNo + vbExclamation + vbDefaultButton2, APP_TITLE)
+    body = itm.Body
+    oldStyle = InStr(1, subj, "[DN Request]", vbTextCompare) > 0
+    ' DN Request 메일: 예전 제목 양식이거나 본문에 표 머리글(Order/DN, Work order)이 있음
+    If Not oldStyle And (InStr(1, body, "Order/DN", vbTextCompare) = 0 Or InStr(1, body, "Work order", vbTextCompare) = 0) Then Exit Sub
+    If RxTest("WO-(?!\d)", subj & vbLf & body) Or (oldStyle And RxTest("\+\s*$", subj)) Then
+        answer = MsgBox("Work order 번호가 비어 있습니다 (WO- 만 있음)." & vbLf & "Work order / 연락처를 확인하세요." & vbLf & vbLf & "그래도 보낼까요?", vbYesNo + vbExclamation + vbDefaultButton2, APP_TITLE)
         If answer <> vbYes Then Cancel = True
     End If
 End Sub
@@ -135,7 +135,6 @@ Public Sub DNRequest_SelfTest()
     AddTextRows rows, s
     Set m = BuildModel(rows, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개")
     m("wo") = "WO-10000001"
-    m("caseNo") = "800000001"
     If m("phone") = "" Then m("phone") = "010-0000-0000"
     ShowDraft m, False, "[테스트] "
     MsgBox "예시 데이터로 초안을 띄웠습니다. (보내지 말고 닫으세요)" & vbLf & vbLf & _
@@ -171,13 +170,13 @@ Private Sub CreateDraft(ByVal src As Object, ByVal isAuto As Boolean)
         Exit Sub
     End If
 
-    ' 원본 양식에 없는 값: Work order / MR 번호 / 받는 엔지니어 휴대폰
+    ' 원본 양식에 없는 값: Work order / 받는 엔지니어 휴대폰
     m("wo") = FindWO(src.Subject & vbLf & src.Body)
-    If m("engineerEmail") = "" Then m("engineerEmail") = SenderAddress(src)
+    m("senderEmail") = SenderAddress(src)
+    If m("engineerEmail") = "" Then m("engineerEmail") = m("senderEmail")
     If CFG_ASK_NUMBERS Then
         head = "[" & m("hospital") & "] " & m("engineer") & " / 부품 " & m("rows").Count & "건" & vbLf & vbLf
-        If m("wo") = "" Then m("wo") = Trim(InputBox(head & "Work order 번호를 입력하세요." & vbLf & "(비워 두면 " & PH_WO & " 로 표시)", APP_TITLE))
-        m("caseNo") = Trim(InputBox(head & "MR 번호 (본문 첫 줄·제목 끝 번호)를 입력하세요." & vbLf & "(비워 두면 " & PH_CASE & " 로 표시)", APP_TITLE))
+        If m("wo") = "" Then m("wo") = Trim(InputBox(head & "Work order 번호를 입력하세요." & vbLf & "(비워 두면 " & PH_WO & " 만 넣음)", APP_TITLE))
         If m("phone") = "" Then
             ans = Trim(InputBox(head & m("engineer") & " 님의 휴대폰 번호를 입력하세요." & vbLf & "(입력한 번호는 다음부터 자동으로 씁니다)", APP_TITLE))
             If ans <> "" Then
@@ -211,10 +210,21 @@ End Function
 Private Sub AddRecipients(ByVal mail As Object, ByVal list As Object, ByVal recipType As Long)
     Dim i As Long, rcp As Object
     For i = 0 To list.Count - 1
-        Set rcp = mail.Recipients.Add(CStr(list(i)))
+        Set rcp = mail.Recipients.Add(RecipientAddress(CStr(list(i))))
         rcp.Type = recipType
     Next
 End Sub
+
+' "표시 이름 <메일 주소>" 는 메일 주소만 넣는다 (Outlook 이 주소록에서 찾아 이름을 보여 줌)
+Private Function RecipientAddress(ByVal v As String) As String
+    Dim mc As Object
+    Set mc = NewRegex("<\s*([^<>\s@]+@[^<>\s]+)\s*>\s*$").Execute(v)
+    If mc.Count > 0 Then
+        RecipientAddress = mc(0).SubMatches(0)
+    Else
+        RecipientAddress = Trim(v)
+    End If
+End Function
 
 Private Sub InsertBody(ByVal mail As Object, ByVal html As String)
     Dim cur As String, p As Long, q As Long
@@ -458,12 +468,17 @@ Private Function ParseRows(ByVal rows As Object) As Object
 End Function
 
 ' 원본 제목 "MR / CM / 병원 / DN 1개 / Part Order 1개" → modality, callType, hospital, dnCount, orderCount
+' 메일 제목 한 줄: "제목:" 과 앞의 RE: / FW: 따위를 뗀다
+Private Function CleanSubject(ByVal s As String) As String
+    s = OneLine(s)
+    s = RxReplace(s, "^(제목|subject)\s*[:\uFF1A]\s*", "")
+    CleanSubject = RxReplace(s, "^((re|fw|fwd|회신|전달)\s*[:\uFF1A]\s*)+", "")
+End Function
+
 Private Function ParseSubject(ByVal s As String) As Object
     Dim mc As Object, d As Object, tailText As String, m2 As Object, hit As Variant
     Set ParseSubject = Nothing
-    s = OneLine(s)
-    s = RxReplace(s, "^(제목|subject)\s*[:\uFF1A]\s*", "")
-    s = RxReplace(s, "^((re|fw|fwd|회신|전달)\s*[:\uFF1A]\s*)+", "")
+    s = CleanSubject(s)
     Set mc = NewRegex("^([A-Z]{2,4})\s*/\s*([A-Za-z]{2,6})\s*/\s*([^/\t]+?)\s*/(.*)$", False).Execute(s)
     If mc.Count = 0 Then Exit Function
     hit = MatchField(s)
@@ -692,6 +707,8 @@ Private Function BuildModel(ByVal rows As Object, ByVal subjectLine As String) A
     Set f = ParseRows(rows)
     Set subj = ParseSubject(subjectLine)
     Set m = CreateObject("Scripting.Dictionary")
+    m("subject") = CleanSubject(subjectLine)
+    m("senderEmail") = ""
     If subj Is Nothing Then
         m("modality") = UCase(CFG_DEFAULT_MODALITY)
         m("hospital") = ShortHospital(FieldValue(f, "hospital"))
@@ -752,15 +769,15 @@ Private Function TemplateVars(ByVal m As Object) As Object
     Else
         vars("wo") = NormalizeWO(m("wo"))
     End If
-    If OneLine(m("caseNo")) = "" Then
-        vars("caseNo") = PH_CASE
-    Else
-        vars("caseNo") = OneLine(m("caseNo"))
-    End If
+    vars("caseNo") = OneLine(m("caseNo"))
     vars("hospital") = OneLine(m("hospital"))
     vars("modality") = OneLine(m("modality"))
     vars("engineer") = OneLine(m("engineer"))
     vars("engineerEmail") = OneLine(m("engineerEmail"))
+    vars("subject") = OneLine(m("subject"))
+    ' 요청 메일을 보낸 사람 (모르면 요청 엔지니어)
+    vars("senderEmail") = OneLine(m("senderEmail"))
+    If vars("senderEmail") = "" Then vars("senderEmail") = vars("engineerEmail")
     Set TemplateVars = vars
 End Function
 
@@ -803,7 +820,7 @@ Private Function FinalRows(ByVal m As Object) As Object
     Set vars = TemplateVars(m)
     Set rws = m("rows")
     If OneLine(m("phone")) = "" Then
-        phone = PH_PHONE
+        phone = ""
     Else
         phone = FormatPhone(m("phone"))
     End If
@@ -826,14 +843,37 @@ End Function
 
 Private Function RenderHtml(ByVal m As Object) As String
     Dim vars As Object, rows As Object, dnRows As Object, orderRows As Object, r As Object
-    Dim out As String, intro As String, heading As String, note As String, i As Long
+    Dim out As String, heading As String, note As String, i As Long, mg As String
+    Dim lines As Variant, before As Object, after As Object, target As Object
     Set vars = TemplateVars(m)
     Set rows = FinalRows(m)
-    intro = FillTemplate(CFG_INTRO, vars)
-    heading = FillTemplate(CFG_HEADING, vars)
+    ' 본문 글 (여러 줄, CFG_INTRO 안의 \n 이 줄바꿈). "{표}" 만 있는 줄이 표 자리, 아래 줄은 표 밑으로
+    Set before = NewList()
+    Set after = NewList()
+    Set target = before
+    lines = Split(Replace(Replace(Replace(CFG_INTRO, "\n", vbLf), vbCrLf, vbLf), vbCr, vbLf), vbLf)
+    For i = 0 To UBound(lines)
+        If (target Is before) And RxTest("^[ \t]*\{(표|table)\}[ \t]*$", CStr(lines(i))) Then
+            Set target = after
+        Else
+            ListAdd target, FillTemplate(CStr(lines(i)), vars)
+        End If
+    Next
+    Set before = TrimBlankLines(before)
+    Set after = TrimBlankLines(after)
+    ' 표 위 한 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않음
+    If vars("caseNo") = "" And InStr(1, CFG_HEADING, "{caseNo}") > 0 Then
+        heading = ""
+    Else
+        heading = FillTemplate(CFG_HEADING, vars)
+    End If
     out = "<div style=""font-family:" & FONT_CSS & ";font-size:10pt;color:#000000;"">"
-    If intro <> "" Then out = out & Para(HtmlEscape(intro), "0 0 8px 0", False, "")
-    If heading <> "" Then out = out & Para(MarkPlaceholders(HtmlEscape(heading)), "0 0 8px 0", False, "")
+    For i = 0 To before.Count - 1
+        mg = "0"
+        If i = before.Count - 1 Then mg = "0 0 8px 0"
+        out = out & LinePara(CStr(before(i)), mg)
+    Next
+    If heading <> "" Then out = out & Para(HtmlEscape(heading), "0 0 8px 0", False, "")
     If CFG_SPLIT_TABLES Then
         Set dnRows = NewList()
         Set orderRows = NewList()
@@ -853,7 +893,41 @@ Private Function RenderHtml(ByVal m As Object) As String
     End If
     note = CleanText(m("note"))
     If note <> "" Then out = out & Para("요청사항: " & Replace(HtmlEscape(note), vbLf, "<br>"), "10px 0 0 0", False, "")
+    For i = 0 To after.Count - 1
+        mg = "0"
+        If i = 0 Then mg = "10px 0 0 0"
+        out = out & LinePara(CStr(after(i)), mg)
+    Next
     RenderHtml = out & "</div>"
+End Function
+
+' 본문 글 한 줄 (빈 줄은 빈 단락)
+Private Function LinePara(ByVal t As String, ByVal margin As String) As String
+    If t = "" Then
+        LinePara = Para("&nbsp;", margin, False, "")
+    Else
+        LinePara = Para(HtmlEscape(t), margin, False, "")
+    End If
+End Function
+
+' 앞뒤 빈 줄을 뺀 목록
+Private Function TrimBlankLines(ByVal list As Object) As Object
+    Dim out As Object, first As Long, last As Long, i As Long
+    Set out = NewList()
+    first = 0
+    last = list.Count - 1
+    Do While first <= last
+        If list(first) <> "" Then Exit Do
+        first = first + 1
+    Loop
+    Do While last >= first
+        If list(last) <> "" Then Exit Do
+        last = last - 1
+    Loop
+    For i = first To last
+        ListAdd out, list(i)
+    Next
+    Set TrimBlankLines = out
 End Function
 
 Private Function RenderTable(ByVal rows As Object) As String
@@ -880,7 +954,7 @@ Private Function RenderTable(ByVal rows As Object) As String
             extra = "color:#000000;"
             If keys(j) = "location" Then extra = extra & "font-weight:bold;"
             out = out & "<td bgcolor=""" & bg & """ style=""" & CellStyle() & "background:" & bg & ";"">" & _
-                Para(MarkPlaceholders(HtmlEscape(v)), "0", True, extra) & "</td>"
+                Para(HtmlEscape(v), "0", True, extra) & "</td>"
         Next
         out = out & "</tr>"
     Next
@@ -903,16 +977,6 @@ Private Function Para(ByVal content As String, ByVal margin As String, ByVal cen
     out = out & """><span style=""font-size:10.0pt;font-family:" & FONT_CSS & ";mso-ascii-font-family:" & FONT_KO & _
         ";mso-fareast-font-family:" & FONT_KO & ";mso-hansi-font-family:" & FONT_KO & ";mso-bidi-font-family:" & FONT_KO & ";"
     Para = out & extra & """>" & content & "<o:p></o:p></span></p>"
-End Function
-
-' 빈칸 표시를 노란색으로
-Private Function MarkPlaceholders(ByVal html As String) As String
-    Dim mark As String
-    mark = "<span style=""background:#FFFF00"">"
-    html = Replace(html, PH_CASE, mark & PH_CASE & "</span>")
-    html = Replace(html, PH_WO, mark & PH_WO & "</span>")
-    html = Replace(html, PH_PHONE, mark & PH_PHONE & "</span>")
-    MarkPlaceholders = html
 End Function
 
 Private Function HtmlEscape(ByVal s As String) As String

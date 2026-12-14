@@ -32,16 +32,28 @@
     ResolveAll() { this.list.forEach((r) => r.Resolve()); return true; }
   }
 
+  // 실제 Outlook 의 Body 처럼 HTML 본문을 글자만 남긴 것 (표 칸은 탭, 단락은 줄바꿈)
+  function htmlText(html) {
+    return String(html || '')
+      .replace(/<\/t[dh]>/gi, '\t').replace(/<\/(?:tr|p|div)>|<br\s*\/?>/gi, '\r\n')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  }
+
   class MailItem {
     constructor(props) {
+      this._body = null;
       Object.assign(this, {
-        Class: 43, Subject: '', Body: '', HTMLBody: '', Categories: '', ReceivedTime: NOW - 0.01,
+        Class: 43, Subject: '', HTMLBody: '', Categories: '', ReceivedTime: NOW - 0.01,
         SenderName: '', SenderEmailAddress: '', EntryID: '', exchangeAddress: '',
       }, props);
       this.saved = 0;
       this.displayed = false;
       this.Recipients = new Recipients();
     }
+    // 직접 넣은 Body 가 없으면 HTMLBody 에서 (초안의 Body)
+    get Body() { return this._body != null ? this._body : htmlText(this.HTMLBody); }
+    set Body(v) { this._body = v; }
     get Sender() {
       const addr = this.exchangeAddress;
       return { GetExchangeUser: () => (addr ? { PrimarySmtpAddress: addr } : null) };

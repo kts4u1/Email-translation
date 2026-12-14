@@ -2,7 +2,7 @@
 // 실행 파일(desktop/, C#) 변환 규칙 = 브라우저 변환기(converter.js) 인지 확인
 //   npm run test:desktop  (.NET SDK 필요: desktop/tests 를 빌드한 뒤 이 테스트를 실행)
 //   같은 입력을 C# 쪽(dotnet DnRequest.Tests.dll parity)과 converter.js 에 넣고 결과를 비교한다.
-//   빈칸(____) 표시는 converter.js 에 없으므로 Outlook 매크로(outlook/*.bas) 결과와 비교한다.
+//   초안용 빈 값 처리(Work order 는 WO- 만)는 converter.js 에 없으므로 Outlook 매크로(outlook/*.bas) 결과와 비교한다.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -204,6 +204,13 @@ const VARIANTS = [
   { name: '인사말·양식 변경', settings: Object.assign({ intro: '안녕하세요, {engineer} 요청 건입니다. <확인>', headingTemplate: '{modality} {caseNo} / {hospital}', subjectTemplate: '{wo}|{caseNo}|{modality}|{engineer}' }, SETTINGS) },
   { name: '보내는곳 정리 끄기·Order 규칙 변경', settings: { normalizeLocation: false, orderDnLevel: '{modality} 입고', orderLocationSuffix: '', defaultModality: 'ct' } },
   { name: 'DN Level·부품 공식 명칭', settings: { dnLevelMap: { NDAM: '익일 오전', '2H': '2시간' }, partCatalog: { 453530335876: 'FRU, ds HEAD 32 CH 3.0T' } } },
+  { name: '예전 제목 양식·본문 글 없음', settings: Object.assign({ subjectTemplate: '[DN Request] {wo} + {hospital} + {caseNo}', intro: '' }, SETTINGS) },
+  { name: '본문 글 여러 줄·{표}·보낸 사람', settings: Object.assign({}, SETTINGS, {
+    cc: '{senderEmail}; Svc.Desk (Team) <svc@example.com>; {engineerEmail}',
+    subjectTemplate: '{subject} / {wo}',
+    intro: '\r\n{hospital} 건\r\n\r\n요청 드립니다 & "확인" <b>\r\n {표} \n\n감사합니다.\r{subject}\n{표}\n{senderEmail}\n\n',
+  }) },
+  { name: '{table} 만', settings: { intro: '{TABLE}\n감사합니다.' } },
 ];
 const MAILS = [
   { name: '표 (Outlook HTML)', html: S.requestHtml, subject: S.subject },
@@ -220,6 +227,7 @@ const NUMBERS = [
   { wo: ' wo-123 ', caseNo: ' 8000\n0001 ' },
   { wo: '', caseNo: '' },
   { wo: 'WO-1', caseNo: '2', phone: '01099998888' },
+  { wo: '3', caseNo: '', senderEmail: 'Sender.Name@example.com' },
 ];
 
 test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 와 글자 하나까지 같다', () => {
@@ -236,6 +244,7 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
     const model = C.createRequest(parsed, v.settings);
     Object.assign(model, { wo: n.wo, caseNo: n.caseNo });
     if (n.phone !== undefined) model.phone = n.phone;
+    if (n.senderEmail !== undefined) model.senderEmail = n.senderEmail;
     const out = C.renderEmail(model, v.settings);
     const got = res[i];
     assert.equal(got.source, parsed.source, label + ' source');
@@ -243,7 +252,7 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
     const s = parsed.subject;
     assert.deepEqual(got.subject, s && { modality: s.modality, callType: s.callType, hospital: s.hospital, dnCount: s.dnCount, orderCount: s.orderCount }, label + ' subject');
     assert.deepEqual(got.model, norm({
-      modality: model.modality, hospital: model.hospital, engineer: model.engineer, phone: model.phone,
+      subject: model.subject, modality: model.modality, hospital: model.hospital, engineer: model.engineer, phone: model.phone,
       engineerEmail: model.engineerEmail, note: model.note, rows: model.rows,
     }), label + ' model');
     assert.deepEqual(got.out, { subject: out.subject, heading: out.heading, to: out.to, cc: out.cc, html: out.html }, label + ' out');
@@ -251,7 +260,7 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
   assert.ok(res.some((r) => r.model.rows.length >= 2) && res.some((r) => r.model.rows.length === 0), '부품이 있는 경우와 없는 경우 모두 확인');
 });
 
-test('빈칸(____) 표시 = Outlook 매크로와 같다', () => {
+test('빈 Work order·MR 번호·연락처 (초안용) = Outlook 매크로와 같다', () => {
   const vm = Outlook.setup({
     sources: ['DNRequestConfig', 'DNRequestAuto'].map((name) => ({ name, source: fs.readFileSync(path.join(ROOT, 'outlook', name + '.bas'), 'utf8') })),
     config: { CFG_TO: SETTINGS.to, CFG_CC: SETTINGS.cc, CFG_ENGINEERS: '' },
@@ -265,7 +274,9 @@ test('빈칸(____) 표시 = Outlook 매크로와 같다', () => {
     assert.equal(res[i].out.subject, vm.call('RenderSubject', model), JSON.stringify(n) + ' 제목');
     assert.equal(res[i].out.html, vm.call('RenderHtml', model), JSON.stringify(n) + ' 본문');
   });
-  assert.match(res[0].out.html, /<span style="background:#FFFF00">010-____-____<\/span>/);
+  assert.equal(res[0].out.subject, S.subject, '제목은 받은 메일 제목');
+  assert.ok(!res[0].out.html.includes('FFFF00') && !res[0].out.html.includes('__') && res[0].out.html.includes('감사합니다.<o:p></o:p></span></p><table'), '노란 표시·밑줄·빈 MR 줄 없음');
+  assert.ok(res[2].out.html.includes('>MR 800000001<o:p>'), 'MR 번호가 있으면 첫 줄');
 });
 
 test('주소록(기록·자주 쓴 순서·기본값 변환) = converter.js', () => {
@@ -287,13 +298,18 @@ test('주소록(기록·자주 쓴 순서·기본값 변환) = converter.js', ()
     { list: 'a@example.com; b@example.com', engineerEmail: '', previous: 'x@example.com; y@example.com; {engineerEmail}' },
     { list: '', engineerEmail: '', previous: '{engineerEmail}' },
     { list: 'A@example.com; a@example.com', engineerEmail: '', previous: '' },
+    { list: 'hong@example.com; svc@example.com', engineerEmail: 'Hong, Gildong', previous: '{senderEmail}; svc@example.com', senderEmail: 'Hong@example.com' },
+    { list: 'Hong, Gildong; svc@example.com', engineerEmail: 'Hong, Gildong', previous: '{senderEmail}; svc@example.com', senderEmail: '' },
+    { list: 'svc@example.com', engineerEmail: '', previous: 'a@x.com; {senderEmail}', senderEmail: '' },
+    { list: ['hong@example.com', 'Hong, Gildong'], engineerEmail: 'Hong, Gildong', previous: '{engineerEmail}; {senderEmail}', senderEmail: 'hong@example.com' },
+    { list: 'x@example.com', engineerEmail: '', previous: '{senderEmail}; {engineerEmail}', senderEmail: '' },
   ];
   const [res] = cs([{ op: 'addressBook', records, suggest, template }]);
   let book = {};
   for (const r of records) book = C.recordAddresses(book, r.to, r.cc, r.day);
   assert.deepEqual(res.book, Object.values(book));
   assert.deepEqual(res.suggest, suggest.map((q) => C.suggestAddresses(book, q.field, q.exclude, q.limit)));
-  assert.deepEqual(res.template, template.map((t) => C.recipientsToTemplate(t.list, t.engineerEmail, t.previous)));
+  assert.deepEqual(res.template, template.map((t) => C.recipientsToTemplate(t.list, t.engineerEmail, t.previous, t.senderEmail)));
   assert.deepEqual(res.suggest[0].slice(0, 2), ['ups@example.com', 'Lastname, Firstname'], '받는 사람으로 많이 쓴 순서');
   assert.equal(res.suggest[1][0], 'scm-dl@example.com'.replace('scm-dl', 'SCM-DL'), '참조로 많이 쓴 주소 (마지막에 쓴 표기)');
 });

@@ -15,6 +15,8 @@ namespace DnRequest
     internal sealed class TrayApp : ApplicationContext, IUserInterface, IOutlookConnector, ISettingsStore
     {
         public const string Title = "DN Request 자동 변환";
+        /// <summary>처리하지 못한 오류를 기록하는 곳 (Program 에서 씀)</summary>
+        public static Action<string> LogHook;
 
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -23,12 +25,14 @@ namespace DnRequest
         private readonly Timer timer = new Timer();
         private readonly MailWatcher watcher;
         private readonly string settingsPath;
+        private bool settingsOpen;
         private readonly string logPath;
         private readonly DateTime startedAt = DateTime.Now;
         private readonly Icon iconOn, iconOff, iconWarn;
         private AppSettings current = new AppSettings();
         private DateTime settingsTime = DateTime.MinValue;
         private WatchState shownState = (WatchState)(-1);
+        private string shownProblem = "";
         private bool exiting;
 
         public TrayApp()
@@ -42,6 +46,7 @@ namespace DnRequest
                 AppSettings.WriteText(settingsPath, AppSettings.DefaultText);
                 created = true;
             }
+            LogHook = Log;
             ReloadSettings(true);
 
             iconOn = MakeIcon(Color.FromArgb(0x20, 0x38, 0x64));
@@ -56,6 +61,7 @@ namespace DnRequest
             menu.Items.Add("선택한 메일 변환", null, (s, e) => RunManual(() => watcher.ConvertSelected()));
             menu.Items.Add("예시로 시험해 보기", null, (s, e) => RunManual(() => watcher.SelfTest()));
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("설정 (받는 사람·제목·본문 글)...", null, (s, e) => ShowSettings());
             menu.Items.Add("설정 파일 열기", null, (s, e) => OpenFile(settingsPath));
             menu.Items.Add("기록 보기", null, (s, e) => OpenFile(logPath));
             menu.Items.Add(new ToolStripSeparator());
@@ -159,8 +165,9 @@ namespace DnRequest
         private void UpdateStatus(bool force)
         {
             var state = watcher.Paused ? WatchState.Paused : watcher.State;
-            if (!force && state == shownState) return;
+            if (!force && state == shownState && connectProblem == shownProblem) return;
             shownState = state;
+            shownProblem = connectProblem;
             string text;
             switch (state)
             {
@@ -173,7 +180,7 @@ namespace DnRequest
                     tray.Icon = iconOff;
                     break;
                 case WatchState.NoOutlook:
-                    text = "Outlook 실행을 기다리는 중";
+                    text = connectProblem.Length > 0 ? "Outlook 에 연결하지 못함 (기록 보기)" : "Outlook 실행을 기다리는 중";
                     tray.Icon = iconWarn;
                     break;
                 default:
@@ -190,6 +197,8 @@ namespace DnRequest
         private void ShowStatusBalloon()
         {
             string msg = statusItem.Text + "\n이번 실행에서 띄운 초안: " + watcher.Converted + "건";
+            if (watcher.LastChecked != null)
+                msg += "\n마지막 확인: " + watcher.LastChecked.Value.ToString("HH:mm:ss") + " (" + watcher.LastSummary + ")";
             if (current.StopAt != null) msg += "\n종료 예정: " + current.StopAt.Value.ToString(@"hh\:mm");
             tray.ShowBalloonTip(5000, Title, msg, ToolTipIcon.Info);
         }
@@ -276,6 +285,36 @@ namespace DnRequest
             ReloadSettings(true);
         }
 
+        // 설정 창: 메일 양식을 고쳐 설정 파일에 저장
+        private void ShowSettings()
+        {
+            if (exiting || settingsOpen) return;
+            settingsOpen = true;
+            timer.Stop();   // 설정 창을 띄운 동안에는 새 메일 입력 창을 띄우지 않음
+            try
+            {
+                ReloadSettings(false);
+                using (var form = new SettingsForm(current.Conversion))
+                {
+                    if (form.ShowDialog() != DialogResult.OK) return;
+                    string text = AppSettings.ReadText(settingsPath);
+                    AppSettings.WriteText(settingsPath, AppSettings.SetMail(text, form.To, form.Cc, form.Subject, form.Intro));
+                    ReloadSettings(true);
+                    Log("설정 창에서 메일 양식 저장: 받는 사람 " + current.Conversion.To + " / 참조 " + current.Conversion.Cc + " / 제목 " + current.Conversion.SubjectTemplate);
+                }
+            }
+            catch (Exception e)
+            {
+                Log("설정 저장 실패: " + e.Message);
+                Info("설정을 저장하지 못했습니다.\n" + e.Message);
+            }
+            finally
+            {
+                settingsOpen = false;
+                if (!exiting) timer.Start();
+            }
+        }
+
         private void OpenFile(string path)
         {
             try
@@ -311,15 +350,89 @@ namespace DnRequest
         // ---------------------------------------------------------------------
         // IOutlookConnector / IUserInterface
         // ---------------------------------------------------------------------
+        /// <summary>Outlook 에 연결하지 못한 이유 (상태 표시·기록용, 연결되면 빈 값)</summary>
+        private string connectProblem = "";
+
         public object GetApplication()
         {
+            // 프로그램이 Outlook 을 직접 켜지는 않는다: 이 사용자 세션에서 Outlook 이 실행 중일 때만 연결
+            if (!OutlookRunning())
+            {
+                NoteConnect("");
+                return null;
+            }
+            string first;
             try
             {
-                return Marshal.GetActiveObject("Outlook.Application");
+                object app = Marshal.GetActiveObject("Outlook.Application");
+                NoteConnect("");
+                return app;
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                return null; // Outlook 이 실행 중이 아님 (프로그램이 Outlook 을 직접 켜지는 않음)
+                first = Describe(e);
+            }
+            try
+            {
+                // 실행 중인 Outlook 을 찾지 못하는 경우가 있어, 실행 중이면 같은 Outlook 에 다시 붙어 본다
+                // (Outlook 은 한 번에 하나만 실행되므로 새로 켜지지 않음)
+                object app = Activator.CreateInstance(Type.GetTypeFromProgID("Outlook.Application", true));
+                NoteConnect("");
+                return app;
+            }
+            catch (Exception e)
+            {
+                string why = Describe(e);
+                if (why.Contains("80080005") || first.Contains("80080005"))
+                    why += " - Outlook 과 이 프로그램 중 하나만 관리자 권한으로 실행된 것 같습니다. 둘 다 같은 방법으로 실행하세요.";
+                NoteConnect("Outlook 이 실행 중인데 연결하지 못함: " + first + " / " + why);
+                return null;
+            }
+        }
+
+        private static bool OutlookRunning()
+        {
+            int session = Process.GetCurrentProcess().SessionId;
+            foreach (var p in Process.GetProcessesByName("OUTLOOK"))
+            {
+                using (p)
+                {
+                    try
+                    {
+                        if (p.SessionId == session) return true;
+                    }
+                    catch (Exception)
+                    {
+                        return true; // 확인할 수 없으면 연결을 시도해 본다
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static string Describe(Exception e)
+        {
+            return e.Message.Trim() + (e is COMException c ? " (0x" + c.ErrorCode.ToString("X8") + ")" : "");
+        }
+
+        // 같은 이유는 한 번만 기록 (10초마다 다시 시도하므로)
+        private void NoteConnect(string problem)
+        {
+            if (problem == connectProblem) return;
+            connectProblem = problem;
+            if (problem.Length > 0)
+            {
+                Log(problem);
+                tray.ShowBalloonTip(8000, Title, "Outlook 에 연결하지 못했습니다.\n아이콘 오른쪽 클릭 → 기록 보기에서 이유를 확인하세요.", ToolTipIcon.Warning);
+            }
+        }
+
+        public bool Confirm(string message)
+        {
+            using (var owner = new Form { TopMost = true, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000), Size = new Size(1, 1) })
+            {
+                owner.Show();
+                return MessageBox.Show(owner, message, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             }
         }
 

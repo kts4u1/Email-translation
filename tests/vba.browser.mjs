@@ -57,10 +57,10 @@ try {
     };
 
     // 1) 예시 메일 (Outlook 이 만든 것과 같은 형태의 HTML)
-    const a = run(S.requestHtml, ['10000001', '800000001']);
+    const a = run(S.requestHtml, ['10000001']);
     const settings = { to: config.CFG_TO, cc: config.CFG_CC, engineers: { '홍길동': { phone: '010-0000-0000', email: 'Hong, Gildong' } } };
     const js = C.createRequest(C.parseEmail({ html: S.requestHtml, subject: S.subject }), settings);
-    const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '800000001' }), settings);
+    const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '' }), settings);
 
     // 2) 스크립트·이벤트·외부 이미지·레이아웃용 바깥 표가 섞인 메일
     window.__pwned = 0;
@@ -70,7 +70,7 @@ try {
       '<table background="http://tracker.test/bg.gif"><tr><td>머리말</td><td>' + S.requestHtml.replace(/^[\s\S]*?<body[^>]*>|<\/body>[\s\S]*$/g, '') + '</td></tr></table>' +
       '<p style="background:url(http://tracker.test/css.gif)" onmouseover="window.__pwned++">끝</p>' +
       '<script defer>window.__pwned++</script><svg><image href="http://tracker.test/svg.gif"/></svg></body></html>';
-    const b = run(hostile, ['10000001', '800000001']);
+    const b = run(hostile, ['10000001']);
 
     return {
       fieldsVba: a.fields,
@@ -90,7 +90,7 @@ try {
   assert.deepEqual(result.fieldsVba, result.fieldsJs, 'htmlfile 로 읽은 항목 = converter.js');
   assert.equal(Object.keys(result.fieldsVba).length, 17);
   assert.equal(result.subject, result.expectedSubject);
-  assert.equal(result.subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(result.subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목 = 받은 메일 제목');
   assert.ok(result.bodyHasTable, '초안 본문에 converter.js 와 같은 표');
   assert.deepEqual(result.to, ['ups-team@example.com']);
   assert.deepEqual(result.cc, ['Hong, Gildong']);

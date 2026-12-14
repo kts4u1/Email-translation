@@ -21,7 +21,7 @@ namespace DnRequest
     /// <summary>입력 창의 답 (null = 건너뛰기)</summary>
     public sealed class AskAnswer
     {
-        public string Wo = "", CaseNo = "", Phone = "";
+        public string Wo = "", Phone = "";
         /// <summary>받는 사람·참조 (null: 설정의 기본값 그대로)</summary>
         public string To, Cc;
         /// <summary>이 받는 사람·참조를 다음부터 처음에 넣을 기본값으로 저장</summary>
@@ -44,6 +44,8 @@ namespace DnRequest
     {
         AskAnswer Ask(AskRequest request);
         void Info(string message);
+        /// <summary>예 / 아니요</summary>
+        bool Confirm(string message);
     }
 
     /// <summary>실행 중인 Outlook (없으면 null)</summary>
@@ -76,18 +78,34 @@ namespace DnRequest
         private readonly Func<DateTime> now;
         private readonly ISettingsStore store;
 
+        /// <summary>확인하는 받은 편지함 하나 (계정마다)</summary>
+        private sealed class Inbox
+        {
+            public dynamic Folder;
+            public string Name = "";
+            public int LastCount = -1;
+            public string LastTopId;
+        }
+
+        /// <summary>요청 메일 형식이 아님 (기록하지 않고 넘어감)</summary>
+        private const string NotRequest = "";
+        private const int MaxAttempts = 3;
+
         private dynamic app;
-        private dynamic items;
-        private int lastCount = -1;
-        private string lastTopId;
+        private List<Inbox> inboxes;
         private readonly HashSet<string> seen = new HashSet<string>();
+        private readonly Dictionary<string, int> failures = new Dictionary<string, int>();
         private DateTime watchingSince;
         private bool busy;
+        private bool checkedEarlier;
 
         public WatchState State { get; private set; } = WatchState.NoOutlook;
         public bool Paused { get; private set; }
         public string LastError { get; private set; } = "";
         public int Converted { get; private set; }
+        /// <summary>마지막으로 받은 편지함을 확인한 시각과 메일 수 (상태 표시용)</summary>
+        public DateTime? LastChecked { get; private set; }
+        public string LastSummary { get; private set; } = "";
         /// <summary>이 시각 이후에 받은 메일만 자동 변환 (켠 시각 / 다시 시작한 시각)</summary>
         public DateTime WatchingSince => watchingSince;
 
@@ -119,7 +137,7 @@ namespace DnRequest
         {
             Paused = false;
             watchingSince = now();
-            lastCount = -1;
+            ForceRescan();
             State = WatchState.Running;
             log("자동 변환 다시 시작: " + watchingSince.ToString("HH:mm") + " 이후 받은 메일");
         }
@@ -136,28 +154,42 @@ namespace DnRequest
             {
                 if (!Connect()) return State = WatchState.NoOutlook;
                 var s = settings();
-                int count = (int)items.Count;
-                string top = TopId();
-                if (count == lastCount && top == lastTopId) return State = WatchState.Running;
-
-                var fresh = new List<dynamic>();
-                foreach (var entry in Recent(Since(s)))
+                if (!checkedEarlier)
                 {
-                    if (seen.Add(entry.Key)) fresh.Add(entry.Value);
+                    checkedEarlier = true;
+                    if (s.AskEarlierMails) OfferEarlierMails(s);
                 }
-                lastCount = count;
-                lastTopId = top;
-                foreach (var mail in fresh)
+
+                var fresh = new List<KeyValuePair<string, dynamic>>();
+                var summary = new List<string>();
+                foreach (var box in inboxes)
                 {
+                    // 확인할 때마다 Items 를 새로 가져온다. 처음 가져온 Items 를 계속 쓰면
+                    // 나중에 온 메일이 개수·순서에 반영되지 않는 경우가 있어 새 메일을 놓친다.
+                    dynamic items = SortedItems(box.Folder);
                     try
                     {
-                        if (IsRequestMail(mail, s)) Convert(mail, false, s);
+                        int count = (int)items.Count;
+                        summary.Add(box.Name + " " + count + "개");
+                        string top = TopId(items);
+                        if (count == box.LastCount && top == box.LastTopId) continue;
+                        if (box.LastCount >= 0 && count > box.LastCount)
+                            log("새 메일 " + (count - box.LastCount) + "개: " + box.Name + " (" + count + "개)");
+                        foreach (var entry in Recent(items, Since(s)))
+                        {
+                            if (seen.Add(entry.Key)) fresh.Add(entry);
+                        }
+                        box.LastCount = count;
+                        box.LastTopId = top;
                     }
-                    catch (Exception e)
+                    finally
                     {
-                        log("메일 처리 중 오류: " + e.Message);
+                        Release(items);
                     }
                 }
+                foreach (var entry in fresh) Handle(entry.Key, entry.Value, s);
+                LastChecked = now();
+                LastSummary = string.Join(", ", summary);
                 LastError = "";
                 return State = WatchState.Running;
             }
@@ -175,9 +207,110 @@ namespace DnRequest
             }
         }
 
+        /// <summary>새로 보인 메일 하나: 요청 메일이면 변환, 요청 메일 같은데 건너뛰면 이유를 기록</summary>
+        private void Handle(string id, dynamic mail, AppSettings s)
+        {
+            string subject = "";
+            string reason;
+            try
+            {
+                subject = (string)mail.Subject ?? "";
+                reason = SkipReason(mail, s, true);
+            }
+            catch (Exception e)
+            {
+                // 본문을 아직 받지 못했거나 Outlook 이 잠시 거절: 다음 확인 때 다시
+                failures.TryGetValue(id, out int n);
+                failures[id] = ++n;
+                if (n < MaxAttempts)
+                {
+                    seen.Remove(id);
+                    ForceRescan();
+                    log("메일 확인 실패, 다시 시도 (" + n + "): " + subject + " - " + e.Message);
+                }
+                else
+                {
+                    log("메일 확인 실패, 건너뜀: " + subject + " - " + e.Message);
+                }
+                return;
+            }
+            if (reason == null)
+            {
+                log("요청 메일 받음: " + subject);
+                try
+                {
+                    Convert(mail, false, s);
+                }
+                catch (Exception e)
+                {
+                    log("메일 처리 중 오류: " + e.Message);
+                }
+            }
+            else if (reason != NotRequest)
+            {
+                log("건너뜀 (" + reason + "): " + subject);
+            }
+        }
+
+        /// <summary>켜기 전에 받은 요청 메일(MaxAgeHours 안, 아직 변환하지 않음)이 있으면 지금 변환할지 묻는다</summary>
+        private void OfferEarlierMails(AppSettings s)
+        {
+            DateTime until = Since(s);
+            var earlier = new List<KeyValuePair<string, dynamic>>();
+            foreach (var box in inboxes)
+            {
+                dynamic items = SortedItems(box.Folder);
+                try
+                {
+                    foreach (var entry in Recent(items, now().AddHours(-s.MaxAgeHours)))
+                    {
+                        try
+                        {
+                            if ((DateTime)entry.Value.ReceivedTime >= until) continue; // 켠 뒤에 받은 메일은 평소대로
+                            if (SkipReason(entry.Value, s, false) == null) earlier.Add(entry);
+                        }
+                        catch (Exception)
+                        {
+                            // 읽지 못한 항목은 묻지 않음
+                        }
+                    }
+                }
+                finally
+                {
+                    Release(items);
+                }
+            }
+            if (earlier.Count == 0) return;
+            earlier = earlier.OrderBy(e => (DateTime)e.Value.ReceivedTime).ToList();
+            log("켜기 전에 받은 요청 메일 " + earlier.Count + "개");
+            var lines = earlier.Take(5).Select(e => "· " + ((DateTime)e.Value.ReceivedTime).ToString("MM-dd HH:mm") + "  " + (string)e.Value.Subject).ToList();
+            if (earlier.Count > 5) lines.Add("· 외 " + (earlier.Count - 5) + "개");
+            bool yes = ui.Confirm("프로그램을 켜기 전에 받은 요청 메일이 " + earlier.Count + "개 있습니다.\n\n"
+                + string.Join("\n", lines)
+                + "\n\n지금 변환할까요?\n(아니요: 그대로 둡니다. 나중에 메일을 선택하고 아이콘 메뉴의 [선택한 메일 변환])");
+            if (!yes)
+            {
+                log("켜기 전에 받은 요청 메일은 변환하지 않음");
+                return;
+            }
+            foreach (var entry in earlier)
+            {
+                seen.Add(entry.Key);
+                try
+                {
+                    log("켜기 전에 받은 요청 메일 변환: " + (string)entry.Value.Subject);
+                    Convert(entry.Value, false, s);
+                }
+                catch (Exception e)
+                {
+                    log("메일 처리 중 오류: " + e.Message);
+                }
+            }
+        }
+
         private bool Connect()
         {
-            if (app != null && items != null) return true;
+            if (app != null && inboxes != null) return true;
             object a = connector.GetApplication();
             if (a == null)
             {
@@ -185,25 +318,131 @@ namespace DnRequest
                 return false;
             }
             app = a;
-            dynamic inbox = app.Session.GetDefaultFolder(OlFolderInbox);
-            items = inbox.Items;
-            items.Sort("[ReceivedTime]", true); // 최근 메일부터
-            lastCount = -1;
-            lastTopId = null;
-            log("Outlook 연결됨");
+            inboxes = OpenInboxes();
+            log("Outlook 연결됨 - 확인하는 받은 편지함: " + string.Join(", ", inboxes.Select(b => b.Name + " (" + b.LastCount + "개)")));
+            foreach (var box in inboxes) box.LastCount = -1;
             return true;
+        }
+
+        /// <summary>
+        /// 모든 계정의 받은 편지함 (요청 메일이 기본 데이터 파일이 아닌 계정으로 와도 보이게).
+        /// 계정 목록을 읽지 못하면 기본 받은 편지함만.
+        /// </summary>
+        private List<Inbox> OpenInboxes()
+        {
+            var list = new List<Inbox>();
+            var ids = new List<string>();
+            dynamic session = app.Session;
+            bool Same(string a, string b)
+            {
+                if (a == b) return true;
+                try
+                {
+                    return (bool)session.CompareEntryIDs(a, b); // 같은 폴더도 ID 표기가 다를 수 있음
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            }
+            void Add(dynamic folder)
+            {
+                string id = (string)folder.EntryID;
+                if (ids.Any(x => Same(x, id))) return;
+                ids.Add(id);
+                int count;
+                dynamic items = SortedItems(folder);
+                try
+                {
+                    count = (int)items.Count;
+                }
+                finally
+                {
+                    Release(items);
+                }
+                string path = "";
+                try
+                {
+                    path = ((string)folder.FolderPath ?? "").TrimStart('\\');
+                }
+                catch (Exception)
+                {
+                    // 이름은 기록에만 씀
+                }
+                list.Add(new Inbox { Folder = folder, Name = path.Length > 0 ? path : "받은 편지함", LastCount = count });
+            }
+
+            // 열지 못한 받은 편지함은 하나라도 열렸을 때만 기록 (하나도 못 열면 Outlook 오류로 한 번만 기록)
+            var problems = new List<string>();
+            Exception firstError = null;
+            try
+            {
+                Add(session.GetDefaultFolder(OlFolderInbox));
+            }
+            catch (Exception e)
+            {
+                firstError = e;
+                problems.Add("기본 받은 편지함을 열지 못함: " + e.Message);
+            }
+            try
+            {
+                dynamic accounts = session.Accounts;
+                int n = (int)accounts.Count;
+                for (int i = 1; i <= n; i++)
+                {
+                    string name = "";
+                    try
+                    {
+                        dynamic account = accounts.Item(i);
+                        name = (string)account.DisplayName ?? "";
+                        Add(account.DeliveryStore.GetDefaultFolder(OlFolderInbox));
+                    }
+                    catch (Exception e)
+                    {
+                        firstError = firstError ?? e;
+                        problems.Add("계정의 받은 편지함을 열지 못함 (" + name + "): " + e.Message);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                problems.Add("계정 목록을 읽지 못해 기본 받은 편지함만 확인: " + e.Message);
+            }
+            if (list.Count == 0) throw firstError ?? new InvalidOperationException("받은 편지함을 찾지 못했습니다");
+            foreach (string p in problems) log(p);
+            return list;
         }
 
         private void Disconnect()
         {
-            Release(items);
-            items = null;
+            if (inboxes != null)
+            {
+                foreach (var box in inboxes) Release(box.Folder);
+            }
+            inboxes = null;
             app = null;
-            lastCount = -1;
-            lastTopId = null;
         }
 
-        private string TopId()
+        /// <summary>다음 확인 때 받은 편지함을 다시 훑게 함</summary>
+        private void ForceRescan()
+        {
+            if (inboxes == null) return;
+            foreach (var box in inboxes)
+            {
+                box.LastCount = -1;
+                box.LastTopId = null;
+            }
+        }
+
+        /// <summary>받은 편지함의 항목, 최근에 받은 것부터</summary>
+        private static dynamic SortedItems(dynamic folder)
+        {
+            dynamic items = folder.Items;
+            items.Sort("[ReceivedTime]", true);
+            return items;
+        }
+
+        private static string TopId(dynamic items)
         {
             dynamic first = items.GetFirst();
             if (first == null) return "";
@@ -221,7 +460,7 @@ namespace DnRequest
         }
 
         /// <summary>since 이후 받은 항목: (EntryID, 항목). 최근 것부터</summary>
-        private List<KeyValuePair<string, dynamic>> Recent(DateTime since)
+        private static List<KeyValuePair<string, dynamic>> Recent(dynamic items, DateTime since)
         {
             var list = new List<KeyValuePair<string, dynamic>>();
             dynamic item = items.GetFirst();
@@ -250,17 +489,26 @@ namespace DnRequest
         // ---------------------------------------------------------------------
         // 요청 메일 판별
         // ---------------------------------------------------------------------
-        public bool IsRequestMail(dynamic mail, AppSettings s)
+        public bool IsRequestMail(dynamic mail, AppSettings s) => SkipReason(mail, s, true) == null;
+
+        /// <summary>
+        /// null: 자동 변환할 요청 메일. NotRequest(""): 요청 메일 형식이 아님.
+        /// 그 밖: 요청 메일 제목인데 건너뛰는 이유 (기록에 남김)
+        /// </summary>
+        private string SkipReason(dynamic mail, AppSettings s, bool checkTime)
         {
-            if ((int)mail.Class != OlMail) return false;
+            if ((int)mail.Class != OlMail) return NotRequest;
             string subject = (string)mail.Subject ?? "";
-            if (s.SkipReplies && JsRegex.Test(@"^\s*(re|fw|fwd|회신|전달)\s*[:：]", subject, "i")) return false;
-            if (Converter.ParseSubject(subject) == null) return false;
-            if (!JsRegex.Test(@"12\s*NC|order\s*[-–—~]?\s*q'?ty", (string)mail.Body ?? "", "i")) return false;
+            bool reply = JsRegex.Test(@"^\s*(re|fw|fwd|회신|전달)\s*[:：]", subject, "i");
+            if (Converter.ParseSubject(subject) == null) return NotRequest;
+            if (s.SkipReplies && reply) return "회신·전달 메일";
+            if (!JsRegex.Test(@"12\s*NC|order\s*[-–—~]?\s*q'?ty", (string)mail.Body ?? "", "i")) return "본문에 DN 12NC / Order - Qty 칸이 없음";
+            if (HasCategory(mail, s.MarkCategory)) return "이미 변환한 메일 (분류: " + s.MarkCategory + ")";
+            if (!checkTime) return null;
             DateTime received = (DateTime)mail.ReceivedTime;
-            if ((now() - received).TotalHours > s.MaxAgeHours || received < Since(s)) return false;
-            if (HasCategory(mail, s.MarkCategory)) return false;
-            return true;
+            if ((now() - received).TotalHours > s.MaxAgeHours) return "받은 지 " + s.MaxAgeHours + "시간이 지난 메일";
+            if (received < Since(s)) return "켜기 전에 받은 메일 (" + received.ToString("MM-dd HH:mm") + ", 켠 시각 " + watchingSince.ToString("HH:mm") + ")";
+            return null;
         }
 
         private static bool HasCategory(dynamic mail, string category)
@@ -289,7 +537,8 @@ namespace DnRequest
             }
 
             model.Wo = Converter.FindWO(subject + "\n" + body);
-            if (model.EngineerEmail.Length == 0) model.EngineerEmail = SenderAddress(mail);
+            model.SenderEmail = SenderAddress(mail);
+            if (model.EngineerEmail.Length == 0) model.EngineerEmail = model.SenderEmail;
             var defaults = Converter.RenderEmail(model, s.Conversion);
             List<string> to = defaults.To, cc = defaults.Cc;
             if (s.AskNumbers)
@@ -315,7 +564,6 @@ namespace DnRequest
                     return false;
                 }
                 model.Wo = answer.Wo ?? "";
-                model.CaseNo = answer.CaseNo ?? "";
                 string phone = Converter.FormatPhone(answer.Phone);
                 if (phone.Length > 0 && Converter.FormatPhone(model.Phone).Length == 0)
                 {
@@ -329,8 +577,8 @@ namespace DnRequest
                 if (answer.Cc != null) cc = Converter.SplitRecipients(answer.Cc);
                 if (answer.SaveAsDefault)
                 {
-                    string toTpl = AddressBook.ToTemplate(to, model.EngineerEmail, s.Conversion.To);
-                    string ccTpl = AddressBook.ToTemplate(cc, model.EngineerEmail, s.Conversion.Cc);
+                    string toTpl = AddressBook.ToTemplate(to, model.EngineerEmail, s.Conversion.To, model.SenderEmail);
+                    string ccTpl = AddressBook.ToTemplate(cc, model.EngineerEmail, s.Conversion.Cc, model.SenderEmail);
                     Save("기본 받는 사람 저장", () => store?.SaveDefaultRecipients(toTpl, ccTpl));
                     log("기본 받는 사람·참조 저장: " + toTpl + " / " + ccTpl);
                 }
@@ -365,8 +613,8 @@ namespace DnRequest
             dynamic draft = app.CreateItem(0);
             if (withRecipients)
             {
-                foreach (var a in to) draft.Recipients.Add(a).Type = OlTo;
-                foreach (var a in cc ?? new List<string>()) draft.Recipients.Add(a).Type = OlCc;
+                foreach (var a in to) draft.Recipients.Add(Converter.RecipientAddress(a)).Type = OlTo;
+                foreach (var a in cc ?? new List<string>()) draft.Recipients.Add(Converter.RecipientAddress(a)).Type = OlCc;
             }
             draft.Subject = subjectPrefix + r.Subject;
             draft.Display(false);
@@ -519,7 +767,6 @@ namespace DnRequest
                 });
                 var model = Converter.CreateRequest(Converter.ParseEmail("", text, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개"), s.Conversion);
                 model.Wo = "WO-10000001";
-                model.CaseNo = "800000001";
                 if (model.Phone.Length == 0) model.Phone = "010-0000-0000";
                 ShowDraft(model, s, "[테스트] ", null, null);
                 var r = Converter.RenderEmail(model, s.Conversion, placeholders: true);

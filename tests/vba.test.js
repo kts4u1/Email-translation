@@ -168,6 +168,12 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
     { name: '표 분리', config: { CFG_SPLIT_TABLES: true }, settings: { splitTables: true } },
     { name: '인사말·양식 변경', config: { CFG_INTRO: '안녕하세요, {engineer} 요청 건입니다.', CFG_HEADING: '{modality} {caseNo} / {hospital}' },
       settings: { intro: '안녕하세요, {engineer} 요청 건입니다.', headingTemplate: '{modality} {caseNo} / {hospital}' } },
+    { name: '예전 제목 양식·인사말 없음', config: { CFG_SUBJECT: '[DN Request] {wo} + {hospital} + {caseNo}', CFG_INTRO: '' },
+      settings: { subjectTemplate: '[DN Request] {wo} + {hospital} + {caseNo}', intro: '' } },
+    // 매크로 설정의 \n 은 줄바꿈. "{표}" 아래 줄은 표 밑으로, 앞뒤 빈 줄은 뺌
+    { name: '본문 글 여러 줄·{표}', config: { CFG_INTRO: '\\n{hospital} 건\\n\\n요청 드립니다 & "확인"\\n {표} \\n\\n감사합니다.\\n{subject}\\n', CFG_SUBJECT: '{subject} / {wo}' },
+      settings: { intro: '\n{hospital} 건\n\n요청 드립니다 & "확인"\n {표} \n\n감사합니다.\n{subject}\n', subjectTemplate: '{subject} / {wo}' } },
+    { name: '{table} 만', config: { CFG_INTRO: '{TABLE}\\n감사합니다.' }, settings: { intro: '{TABLE}\n감사합니다.' } },
     { name: '보내는곳 정리 끄기', config: { CFG_NORMALIZE_LOCATION: false }, settings: { normalizeLocation: false } },
     { name: '부품 공식 명칭', config: { CFG_CATALOG: '453530335876|FRU, ds HEAD 32 CH 3.0T' }, settings: { partCatalog: { 453530335876: 'FRU, ds HEAD 32 CH 3.0T' } } },
   ];
@@ -198,15 +204,18 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
   }
 });
 
-test('원본에 없는 값은 빈칸(____)으로 노랗게 표시한다', () => {
+test('원본에 없는 값: Work order 는 WO- 만, MR 번호·연락처는 비우고 MR 첫 줄은 넣지 않는다 (노란 표시 없음)', () => {
   const m = macro({ CFG_ENGINEERS: '' });
   const model = vbaModel(m.vm, ROWS, S.subject);
-  assert.equal(m.call('RenderSubject', model), '[DN Request] WO-________ + 한빛대병원 + _________');
+  assert.equal(m.call('RenderSubject', model), 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목은 받은 메일 제목');
   const html = m.call('RenderHtml', model);
-  const mark = (s) => '<span style="background:#FFFF00">' + s + '</span>';
-  assert.ok(html.includes('>MR ' + mark('_________') + '<o:p></o:p></span></p>'));
-  assert.equal(html.split(mark('WO-________')).length - 1, 2, 'Work order 칸 2개');
-  assert.equal(html.split(mark('010-____-____')).length - 1, 2, '연락처 칸 2개');
+  assert.ok(!html.includes('FFFF00') && !html.includes('__'), '노란 표시·밑줄 없음');
+  assert.ok(html.startsWith('<div style="font-family:') && html.includes('감사합니다.<o:p></o:p></span></p><table'), '본문 글 다음 MR 줄 없이 표\n' + html.slice(0, 200));
+  const bare = macro({ CFG_ENGINEERS: '', CFG_INTRO: '', CFG_SUBJECT: '[DN Request] {wo} + {hospital} + {caseNo}' });
+  const bareModel = vbaModel(bare.vm, ROWS, S.subject);
+  assert.equal(bare.call('RenderSubject', bareModel), '[DN Request] WO- + 한빛대병원 +');
+  assert.ok(bare.call('RenderHtml', bareModel).includes('color:#000000;"><table'), '본문 글이 없으면 표로 시작');
+  assert.equal(html.split('>WO-<o:p></o:p></span></p></td>').length - 1, 2, 'Work order 칸 2개: WO- 만');
   assert.deepEqual(plain(m.call('RenderRecipients', '{engineerEmail}', model)), [], '모르는 엔지니어 메일은 비움');
 });
 
@@ -220,21 +229,21 @@ function requestMail(o, props) {
 }
 
 test('요청 메일이 오면 DN Request 초안을 띄운다 (보내지는 않음)', () => {
-  const o = macro({}, { inputs: ['10000001', '800000001'] });
+  const o = macro({}, { inputs: ['10000001'] });
   const src = requestMail(o);
   o.newMail(src);
   assert.equal(o.drafts.length, 1);
   const d = o.drafts[0];
   assert.equal(d.displayed, true, '창을 띄움');
   assert.equal(typeof d.Send, 'undefined');
-  assert.equal(d.Subject, '[DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(d.Subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목은 받은 메일 제목 그대로');
   assert.deepEqual(d.to, ['ups-team@example.com', 'Lastname, Firstname']);
   assert.deepEqual(d.cc, ['Hong, Gildong', 'scm-dl@example.com']);
   assert.ok(d.Recipients.list.every((r) => r.Resolved), '주소록 확인');
 
   // 본문: converter.js 결과와 같은 표가 서명 위에 들어감
   const js = C.createRequest(C.parseEmail({ html: S.requestHtml, subject: S.subject }), SETTINGS);
-  const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '800000001' }), SETTINGS);
+  const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '' }), SETTINGS);
   assert.ok(d.HTMLBody.startsWith('<html><head><style>p{margin:0}</style></head><body lang=KO link="#0563C1">' + out.html + '<br><div class=WordSection1>'));
   assert.ok(d.HTMLBody.includes('-- 서명 --'));
   assert.ok(!d.HTMLBody.includes('____'));
@@ -245,14 +254,14 @@ test('요청 메일이 오면 DN Request 초안을 띄운다 (보내지는 않�
   o.newMail(src);
   assert.equal(o.drafts.length, 1);
 
-  // 물어본 것: WO, MR 번호 (연락처는 엔지니어 목록에 있음)
-  assert.equal(o.prompts.length, 2);
+  // 물어본 것: WO 만 (MR 번호는 묻지 않음, 연락처는 엔지니어 목록에 있음)
+  assert.equal(o.prompts.length, 1);
   assert.match(o.prompts[0], /^\[한빛대병원\] 홍길동 \/ 부품 2건\n\nWork order/);
-  assert.match(o.prompts[1], /MR 번호/);
+  assert.ok(!o.prompts.some((p) => /MR 번호/.test(p)), 'MR 번호는 묻지 않음');
 });
 
 test('Node 에는 htmlfile 이 없으므로 텍스트 본문으로 대신 읽는다 (HTML 을 못 읽을 때의 대체 경로)', () => {
-  const o = macro({}, { inputs: ['WO10000001', '800000001'] });
+  const o = macro({}, { inputs: ['WO10000001'] });
   o.newMail(requestMail(o, { HTMLBody: S.requestHtml }));
   assert.equal(o.drafts.length, 1);
   assert.match(o.drafts[0].HTMLBody, /명일 NDAM/);
@@ -260,25 +269,26 @@ test('Node 에는 htmlfile 이 없으므로 텍스트 본문으로 대신 읽는
   assert.throws(() => o.call('AddHtmlRows', VBA.list([]), S.requestHtml), (e) => e.number === 429);
 });
 
-test('제목·본문에 WO 번호가 있으면 묻지 않고, 빈 답은 빈칸 표시로 남긴다', () => {
-  const o = macro({}, { inputs: [''] });
+test('제목·본문에 WO 번호가 있으면 묻지 않는다 (MR 번호는 묻지 않고 MR 줄도 넣지 않음)', () => {
+  const o = macro({ CFG_SUBJECT: '[DN Request] {wo} + {hospital} + {caseNo}' });
   o.newMail(requestMail(o, { Body: TAB_TEXT + '\r\n요청사항\tWO 10000002 건' }));
   const d = o.drafts[0];
-  assert.equal(o.prompts.length, 1, 'MR 번호만 물어봄');
-  assert.equal(d.Subject, '[DN Request] WO-10000002 + 한빛대병원 + _________');
-  assert.ok(d.HTMLBody.includes('<span style="background:#FFFF00">_________</span>'));
+  assert.equal(o.prompts.length, 0, '아무것도 묻지 않음');
+  assert.equal(d.Subject, '[DN Request] WO-10000002 + 한빛대병원 +');
+  assert.ok(d.HTMLBody.includes('감사합니다.<o:p></o:p></span></p><table') && !d.HTMLBody.includes('FFFF00'), 'MR 줄 없음');
+  assert.ok(d.HTMLBody.includes('>WO-10000002<o:p>'));
 });
 
 test('목록에 없는 엔지니어: 휴대폰을 물어보고 기억해서 다음부터 자동으로 쓴다', () => {
-  const o = macro({ CFG_ENGINEERS: '' }, { inputs: ['WO-1', '1', '01012345678', 'WO-2', '2'] });
+  const o = macro({ CFG_ENGINEERS: '' }, { inputs: ['WO-1', '01012345678', 'WO-2'] });
   o.newMail(requestMail(o, { exchangeAddress: '' , SenderEmailAddress: 'gildong.hong@example.com' }));
-  assert.equal(o.prompts.length, 3);
-  assert.match(o.prompts[2], /홍길동 님의 휴대폰/);
+  assert.equal(o.prompts.length, 2);
+  assert.match(o.prompts[1], /홍길동 님의 휴대폰/);
   assert.ok(o.drafts[0].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[0].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], '참조: 요청 메일을 보낸 사람');
 
   o.newMail(requestMail(o));
-  assert.equal(o.prompts.length, 5, '두 번째 메일은 휴대폰을 묻지 않음');
+  assert.equal(o.prompts.length, 3, '두 번째 메일은 휴대폰을 묻지 않음');
   assert.ok(o.drafts[1].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[1].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], 'Exchange 사용자 주소');
 });
@@ -309,33 +319,44 @@ test('여러 통이 한꺼번에 와도 각각 초안을 띄우고, 없는 메�
   const b = requestMail(o, { Subject: 'CT / CA / 서울 한빛병원 / DN 1개' });
   o.vm.call('DNRequest_OnNewMail', [a.EntryID, 'missing', b.EntryID].join(','));
   assert.deepEqual(o.drafts.map((d) => d.Subject), [
-    '[DN Request] WO-________ + 한빛대병원 + _________',
-    '[DN Request] WO-________ + 서울 한빛병원 + _________',
+    'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개',
+    'CT / CA / 서울 한빛병원 / DN 1개',
   ]);
   assert.equal(o.prompts.length, 0, 'CFG_ASK_NUMBERS = False 면 묻지 않음');
 });
 
 test('처리 중 오류가 나도 Outlook 으로 오류를 넘기지 않는다', () => {
-  const o = macro({}, { inputs: ['1', '2'] });
+  const o = macro({}, { inputs: ['1'] });
   o.app.CreateItem = () => { throw new VBA.VbaError(-2147467259, '창을 열 수 없음'); };
   o.newMail(requestMail(o));
   assert.deepEqual(o.vm.debugLog, ['DN Request 자동 변환: 창을 열 수 없음']);
 });
 
-test('보내기 전 확인: 빈칸이 남아 있으면 한 번 더 묻는다', () => {
-  const o = macro({ CFG_ASK_NUMBERS: false }, { msgAnswers: [7, 6] });
+test('보내기 전 확인: 표의 Work order 가 비어 있으면(WO- 만) 한 번 더 묻는다', () => {
+  const o = macro({ CFG_ASK_NUMBERS: false }, { msgAnswers: [7, 6, 7, 7, 7] });
   o.newMail(requestMail(o));
   const d = o.drafts[0];
+  assert.equal(d.Subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개', '제목에는 WO 가 없음 → 본문 표로 확인');
   assert.equal(o.send(d), true, '아니요 → 보내기 취소');
-  assert.match(o.messages[0].prompt, /빈칸\(____\)이 남아 있습니다/);
+  assert.match(o.messages[0].prompt, /Work order 번호가 비어 있습니다/);
   assert.equal(o.messages[0].buttons, 4 + 48 + 256);
   assert.equal(o.send(d), false, '예 → 보냄');
+  // 초안에서 표의 WO 를 한 칸만 채운 경우
+  d.HTMLBody = d.HTMLBody.replace('>WO-<', '>WO-12345678<');
+  assert.equal(o.send(d), true, '다른 칸이 아직 WO-');
+  // 예전 제목 양식: 제목의 번호도 확인
+  assert.equal(o.send(new Outlook.MailItem({ Subject: '[DN Request] WO-12345678 + 한빛대병원 +' })), true, 'MR 번호 없음');
+  assert.equal(o.send(new Outlook.MailItem({ Subject: '[DN Request] WO- + 한빛대병원 + 800000001' })), true, 'Work order 없음');
+  assert.equal(o.messages.length, 5);
 
-  const filled = macro({}, { inputs: ['1', '2'] });
+  const filled = macro({}, { inputs: ['1'] });
   filled.newMail(requestMail(filled));
   assert.equal(filled.send(filled.drafts[0]), false);
-  assert.equal(filled.messages.length, 0, '빈칸이 없으면 묻지 않음');
-  assert.equal(filled.send(new Outlook.MailItem({ Subject: '일반 메일 WO-________' })), false);
+  assert.equal(filled.messages.length, 0, '번호가 다 있으면 묻지 않음');
+  assert.equal(filled.send(new Outlook.MailItem({ Subject: '[DN Request] WO-12345678 + 한빛대병원 + 800000001' })), false);
+  assert.equal(filled.send(new Outlook.MailItem({ Subject: '일반 메일 WO- +' })), false, 'DN Request 가 아니면 묻지 않음');
+  assert.equal(filled.send(new Outlook.MailItem({ Subject: 'MR / CM / 병원', Body: '안녕하세요 WO- 건 문의' })), false, '표가 없으면 묻지 않음');
+  assert.equal(filled.messages.length, 0);
 });
 
 test('선택한 메일 변환 / 열어 둔 메일 변환', () => {
@@ -365,7 +386,7 @@ test('설치 확인(SelfTest): 받는 사람 없이 예시 초안을 띄우고, 
   const o = macro();
   o.call('DNRequest_SelfTest');
   const d = o.drafts[0];
-  assert.equal(d.Subject, '[테스트] [DN Request] WO-10000001 + 한빛대병원 + 800000001');
+  assert.equal(d.Subject, '[테스트] MR / CM / 한빛대병원 / DN 1개 / Part Order 1개');
   assert.equal(d.Recipients.Count, 0);
   assert.ok(d.HTMLBody.includes('>한빛대병원 7동 1층 MRI실 (입고시 요청)<o:p></o:p></span></p></td>'));
   assert.ok(d.HTMLBody.includes('>010-0000-0000<o:p></o:p></span></p></td>'));
@@ -387,4 +408,20 @@ test('ThisOutlookSession 코드는 매크로의 Public 프로시저만 부른다
   for (const name of called) assert.match(SOURCES[1].source, new RegExp('^Public (Sub|Function) ' + name + '\\(', 'm'));
   assert.match(session, /Private Sub Application_ItemSend\(ByVal Item As Object, Cancel As Boolean\)/);
   assert.match(session, /Private Sub Application_NewMailEx\(ByVal EntryIDCollection As String\)/);
+});
+
+test('기본 설정: 제목은 받은 메일 제목, 참조는 보낸 사람, "표시 이름 <주소>" 는 주소로 넣는다', () => {
+  const o = macro({ CFG_TO: 'SCM Team <scm-team@example.com>', CFG_CC: '{senderEmail}; Svc.Desk (Team) <svc@example.com>', CFG_ENGINEERS: '홍길동|01000000000|Hong, Gildong' },
+    { inputs: ['10000001'] });
+  o.newMail(requestMail(o, { Subject: 'FW: ' + S.subject, exchangeAddress: 'gildong.hong@example.com' }));
+  assert.equal(o.drafts.length, 0, '전달 메일은 자동 변환 안 함');
+  o.newMail(requestMail(o, { exchangeAddress: 'gildong.hong@example.com' }));
+  const d = o.drafts[0];
+  assert.equal(d.Subject, 'MR / CM / 한빛대병원 / DN 1개 / Part Order 1개');
+  assert.deepEqual(d.to, ['scm-team@example.com']);
+  assert.deepEqual(d.cc, ['gildong.hong@example.com', 'svc@example.com'], '보낸 사람(엔지니어 목록의 이름이 아니라 실제 주소)');
+  const text = d.Body;
+  assert.match(text, /^(?:p\{margin:0\})?안녕하세요\.\r\n업무에 노고 많으십니다\.\r\n해당 파트 요청 드립니다\.\r\n감사합니다\.\r\nOrder\/DN/, '본문 글 4줄 다음 표');
+  assert.equal(o.call('RecipientAddress', '  plain name  '), 'plain name');
+  assert.equal(o.call('RecipientAddress', 'a <b>'), 'a <b>', '주소 모양이 아니면 그대로');
 });

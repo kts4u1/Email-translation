@@ -61,7 +61,7 @@ namespace DnRequest
                 Font = new Font("맑은 고딕", 10F, FontStyle.Bold),
                 Margin = new Padding(0, 0, 0, 6),
             });
-            AddWide(grid, Hint("원본 메일에 없는 값입니다. 비워 두면 초안에 노란 빈칸(____)으로 표시됩니다."));
+            AddWide(grid, Hint("원본 메일에 없는 값입니다. 비워 두면 초안에서 Work order 는 \"WO-\" 만 넣고, MR 번호는 비워 둡니다."));
 
             wo.Text = request.Wo;
             AddRow(grid, "Work order", wo);

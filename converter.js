@@ -651,7 +651,8 @@
       engineerEmail: oneLine(m.engineerEmail),
     };
     const subject = fillTemplate(s.subjectTemplate, vars);
-    const heading = fillTemplate(s.headingTemplate, vars);
+    // 본문 첫 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
+    const heading = !caseNo && /\{caseNo\}/.test(s.headingTemplate || '') ? '' : fillTemplate(s.headingTemplate, vars);
     const intro = fillTemplate(s.intro, vars);
     const to = splitRecipients(fillTemplate(s.to, vars));
     const cc = splitRecipients(fillTemplate(s.cc, vars));

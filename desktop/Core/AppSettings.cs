@@ -75,7 +75,7 @@ namespace DnRequest
             "[Program]",
             "; 받은 편지함을 확인하는 간격 (초)",
             "PollSeconds = 10",
-            "; Work order / MR 번호 / 휴대폰을 입력 창으로 물어볼지 (false: 빈칸으로 표시만)",
+            "; Work order / MR 번호 / 휴대폰을 입력 창으로 물어볼지 (false: 묻지 않고 비워 둠, Work order 는 WO- 만)",
             "AskNumbers = true",
             "; RE: / FW: 로 시작하는 회신·전달 메일은 자동 변환하지 않음",
             "SkipReplies = true",

@@ -278,3 +278,15 @@ test('기본으로 저장: 요청 엔지니어 주소는 {engineerEmail} 로 되
   assert.equal(C.recipientsToTemplate('a@x.com', '', 'b@x.com'), 'a@x.com');
   assert.equal(C.recipientsToTemplate([], 'Hong, Gildong', ''), '');
 });
+
+test('MR 번호가 비어 있으면 본문 첫 줄(MR 번호)을 넣지 않는다', () => {
+  const { out } = convertSample({ caseNo: '' });
+  assert.equal(out.heading, '');
+  assert.ok(out.html.includes('color:#000000;"><table'), '표로 바로 시작');
+  assert.ok(out.text.startsWith('Order/DN\t'), '텍스트도 표부터');
+  assert.equal(convertSample().out.heading, 'MR 800000001');
+  // 첫 줄 양식에 MR 번호 자리가 없으면 그대로
+  const s = Object.assign({}, SETTINGS, { headingTemplate: '{hospital} 요청' });
+  const parsed = C.parseEmail({ html: S.requestHtml, subject: S.subject });
+  assert.equal(C.renderEmail(C.createRequest(parsed, s), s).heading, '한빛대병원 요청');
+});

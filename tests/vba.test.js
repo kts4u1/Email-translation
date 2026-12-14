@@ -198,15 +198,14 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
   }
 });
 
-test('원본에 없는 값은 빈칸(____)으로 노랗게 표시한다', () => {
+test('원본에 없는 값: Work order 는 WO- 만, MR 번호·연락처는 비우고 MR 첫 줄은 넣지 않는다 (노란 표시 없음)', () => {
   const m = macro({ CFG_ENGINEERS: '' });
   const model = vbaModel(m.vm, ROWS, S.subject);
-  assert.equal(m.call('RenderSubject', model), '[DN Request] WO-________ + 한빛대병원 + _________');
+  assert.equal(m.call('RenderSubject', model), '[DN Request] WO- + 한빛대병원 +');
   const html = m.call('RenderHtml', model);
-  const mark = (s) => '<span style="background:#FFFF00">' + s + '</span>';
-  assert.ok(html.includes('>MR ' + mark('_________') + '<o:p></o:p></span></p>'));
-  assert.equal(html.split(mark('WO-________')).length - 1, 2, 'Work order 칸 2개');
-  assert.equal(html.split(mark('010-____-____')).length - 1, 2, '연락처 칸 2개');
+  assert.ok(!html.includes('FFFF00') && !html.includes('__'), '노란 표시·밑줄 없음');
+  assert.ok(html.startsWith('<div style="font-family:') && html.includes('color:#000000;"><table'), 'MR 첫 줄 없이 표로 시작\n' + html.slice(0, 200));
+  assert.equal(html.split('>WO-<o:p></o:p></span></p></td>').length - 1, 2, 'Work order 칸 2개: WO- 만');
   assert.deepEqual(plain(m.call('RenderRecipients', '{engineerEmail}', model)), [], '모르는 엔지니어 메일은 비움');
 });
 
@@ -260,13 +259,14 @@ test('Node 에는 htmlfile 이 없으므로 텍스트 본문으로 대신 읽는
   assert.throws(() => o.call('AddHtmlRows', VBA.list([]), S.requestHtml), (e) => e.number === 429);
 });
 
-test('제목·본문에 WO 번호가 있으면 묻지 않고, 빈 답은 빈칸 표시로 남긴다', () => {
+test('제목·본문에 WO 번호가 있으면 묻지 않고, MR 번호를 비우면 제목 끝·첫 줄을 비운다', () => {
   const o = macro({}, { inputs: [''] });
   o.newMail(requestMail(o, { Body: TAB_TEXT + '\r\n요청사항\tWO 10000002 건' }));
   const d = o.drafts[0];
   assert.equal(o.prompts.length, 1, 'MR 번호만 물어봄');
-  assert.equal(d.Subject, '[DN Request] WO-10000002 + 한빛대병원 + _________');
-  assert.ok(d.HTMLBody.includes('<span style="background:#FFFF00">_________</span>'));
+  assert.equal(d.Subject, '[DN Request] WO-10000002 + 한빛대병원 +');
+  assert.ok(d.HTMLBody.includes('color:#000000;"><table') && !d.HTMLBody.includes('FFFF00'), 'MR 첫 줄 없음');
+  assert.ok(d.HTMLBody.includes('>WO-10000002<o:p>'));
 });
 
 test('목록에 없는 엔지니어: 휴대폰을 물어보고 기억해서 다음부터 자동으로 쓴다', () => {
@@ -309,8 +309,8 @@ test('여러 통이 한꺼번에 와도 각각 초안을 띄우고, 없는 메�
   const b = requestMail(o, { Subject: 'CT / CA / 서울 한빛병원 / DN 1개' });
   o.vm.call('DNRequest_OnNewMail', [a.EntryID, 'missing', b.EntryID].join(','));
   assert.deepEqual(o.drafts.map((d) => d.Subject), [
-    '[DN Request] WO-________ + 한빛대병원 + _________',
-    '[DN Request] WO-________ + 서울 한빛병원 + _________',
+    '[DN Request] WO- + 한빛대병원 +',
+    '[DN Request] WO- + 서울 한빛병원 +',
   ]);
   assert.equal(o.prompts.length, 0, 'CFG_ASK_NUMBERS = False 면 묻지 않음');
 });
@@ -322,20 +322,26 @@ test('처리 중 오류가 나도 Outlook 으로 오류를 넘기지 않는다',
   assert.deepEqual(o.vm.debugLog, ['DN Request 자동 변환: 창을 열 수 없음']);
 });
 
-test('보내기 전 확인: 빈칸이 남아 있으면 한 번 더 묻는다', () => {
-  const o = macro({ CFG_ASK_NUMBERS: false }, { msgAnswers: [7, 6] });
+test('보내기 전 확인: 제목의 Work order·MR 번호가 비어 있으면 한 번 더 묻는다', () => {
+  const o = macro({ CFG_ASK_NUMBERS: false }, { msgAnswers: [7, 6, 7, 7] });
   o.newMail(requestMail(o));
   const d = o.drafts[0];
   assert.equal(o.send(d), true, '아니요 → 보내기 취소');
-  assert.match(o.messages[0].prompt, /빈칸\(____\)이 남아 있습니다/);
+  assert.match(o.messages[0].prompt, /Work order 또는 MR 번호가 비어 있습니다/);
   assert.equal(o.messages[0].buttons, 4 + 48 + 256);
   assert.equal(o.send(d), false, '예 → 보냄');
+  // 초안에서 번호를 하나만 적은 경우
+  assert.equal(o.send(new Outlook.MailItem({ Subject: '[DN Request] WO-12345678 + 한빛대병원 +' })), true, 'MR 번호 없음');
+  assert.equal(o.send(new Outlook.MailItem({ Subject: '[DN Request] WO- + 한빛대병원 + 800000001' })), true, 'Work order 없음');
+  assert.equal(o.messages.length, 4);
 
   const filled = macro({}, { inputs: ['1', '2'] });
   filled.newMail(requestMail(filled));
   assert.equal(filled.send(filled.drafts[0]), false);
-  assert.equal(filled.messages.length, 0, '빈칸이 없으면 묻지 않음');
-  assert.equal(filled.send(new Outlook.MailItem({ Subject: '일반 메일 WO-________' })), false);
+  assert.equal(filled.messages.length, 0, '번호가 다 있으면 묻지 않음');
+  assert.equal(filled.send(new Outlook.MailItem({ Subject: '[DN Request] WO-12345678 + 한빛대병원 + 800000001' })), false);
+  assert.equal(filled.send(new Outlook.MailItem({ Subject: '일반 메일 WO- +' })), false, 'DN Request 가 아니면 묻지 않음');
+  assert.equal(filled.messages.length, 0);
 });
 
 test('선택한 메일 변환 / 열어 둔 메일 변환', () => {

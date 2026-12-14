@@ -2,7 +2,7 @@
 // 실행 파일(desktop/, C#) 변환 규칙 = 브라우저 변환기(converter.js) 인지 확인
 //   npm run test:desktop  (.NET SDK 필요: desktop/tests 를 빌드한 뒤 이 테스트를 실행)
 //   같은 입력을 C# 쪽(dotnet DnRequest.Tests.dll parity)과 converter.js 에 넣고 결과를 비교한다.
-//   빈칸(____) 표시는 converter.js 에 없으므로 Outlook 매크로(outlook/*.bas) 결과와 비교한다.
+//   초안용 빈 값 처리(Work order 는 WO- 만)는 converter.js 에 없으므로 Outlook 매크로(outlook/*.bas) 결과와 비교한다.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -251,7 +251,7 @@ test('변환 결과(제목·받는 사람·참조·본문 HTML)가 converter.js 
   assert.ok(res.some((r) => r.model.rows.length >= 2) && res.some((r) => r.model.rows.length === 0), '부품이 있는 경우와 없는 경우 모두 확인');
 });
 
-test('빈칸(____) 표시 = Outlook 매크로와 같다', () => {
+test('빈 Work order·MR 번호·연락처 (초안용) = Outlook 매크로와 같다', () => {
   const vm = Outlook.setup({
     sources: ['DNRequestConfig', 'DNRequestAuto'].map((name) => ({ name, source: fs.readFileSync(path.join(ROOT, 'outlook', name + '.bas'), 'utf8') })),
     config: { CFG_TO: SETTINGS.to, CFG_CC: SETTINGS.cc, CFG_ENGINEERS: '' },
@@ -265,7 +265,9 @@ test('빈칸(____) 표시 = Outlook 매크로와 같다', () => {
     assert.equal(res[i].out.subject, vm.call('RenderSubject', model), JSON.stringify(n) + ' 제목');
     assert.equal(res[i].out.html, vm.call('RenderHtml', model), JSON.stringify(n) + ' 본문');
   });
-  assert.match(res[0].out.html, /<span style="background:#FFFF00">010-____-____<\/span>/);
+  assert.equal(res[0].out.subject, '[DN Request] WO- + 한빛대병원 +');
+  assert.ok(!res[0].out.html.includes('FFFF00') && !res[0].out.html.includes('__') && res[0].out.html.includes('color:#000000;"><table'), '노란 표시·밑줄·빈 MR 첫 줄 없음');
+  assert.ok(res[2].out.html.includes('>MR 800000001<o:p>'), 'MR 번호가 있으면 첫 줄');
 });
 
 test('주소록(기록·자주 쓴 순서·기본값 변환) = converter.js', () => {

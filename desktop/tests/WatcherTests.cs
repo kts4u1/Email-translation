@@ -312,15 +312,24 @@ namespace DnRequest.Tests
                 Eq(1, o.Asked.Count, "입력 창 수");
             });
 
-            Case("빈칸으로 두면 노란 빈칸으로 남김, Work order 는 원본에서 찾아 미리 채움", () =>
+            Case("비워 두면: Work order 는 WO- 만, MR 번호·연락처는 비우고 MR 첫 줄·노란 표시 없음. Work order 는 원본에서 찾아 미리 채움", () =>
             {
                 var o = Started();
                 Request(o, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 (WO-87654321)");
                 o.Tick();
                 Eq("WO-87654321", o.Asked[0].Wo, "입력 창의 Work order");
                 var d = o.App.Drafts[0];
-                Eq("[DN Request] WO-________ + 한빛대병원 + _________", d.Subject, "제목의 빈칸 (입력 창을 비움)");
-                Check(d.HTMLBody.Contains("background:#FFFF00"), "본문의 노란 빈칸");
+                Eq("[DN Request] WO- + 한빛대병원 +", d.Subject, "제목 (입력 창을 모두 비움)");
+
+                o.Answers.Enqueue(new AskAnswer());
+                Request(o, rows: WithEngineer("김철수"));
+                o.Tick();
+                d = o.App.Drafts[1];
+                Eq("[DN Request] WO- + 한빛대병원 +", d.Subject, "제목 (모두 비움)");
+                Check(!d.HTMLBody.Contains("FFFF00") && !d.HTMLBody.Contains("__"), "노란 표시·밑줄 없음\n" + d.HTMLBody);
+                Check(d.HTMLBody.Contains("color:#000000;\"><table"), "MR 첫 줄 없이 표로 시작");
+                Eq(2, d.HTMLBody.Split(new[] { ">WO-<o:p></o:p>" }, StringSplitOptions.None).Length - 1, "Work order 칸 2개: WO- 만");
+                Check(d.HTMLBody.IndexOf("<table", StringComparison.Ordinal) < d.HTMLBody.IndexOf("-- 서명 --", StringComparison.Ordinal), "표는 서명 위");
             });
 
             Case("입력 창을 쓰지 않는 설정: 원본의 Work order 만 넣고 나머지는 빈칸", () =>
@@ -329,7 +338,7 @@ namespace DnRequest.Tests
                 Request(o, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개 WO-87654321");
                 o.Tick();
                 Eq(0, o.Asked.Count, "입력 창 없음");
-                Eq("[DN Request] WO-87654321 + 한빛대병원 + _________", o.App.Drafts[0].Subject, "제목");
+                Eq("[DN Request] WO-87654321 + 한빛대병원 +", o.App.Drafts[0].Subject, "제목");
             });
 
             Case("목록에 없는 엔지니어: 휴대폰을 한 번 묻고 저장, 다음부터는 묻지 않음", () =>

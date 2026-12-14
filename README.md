@@ -142,11 +142,12 @@ DNRequestAuto.exe 실행 → (켜 둔 동안) 요청 메일 도착 → Work orde
 | `[AddressBook]` | `주소 = 받는 사람 횟수, 참조 횟수, 마지막 날` | 초안을 만들 때 쓴 주소를 프로그램이 자동으로 적습니다. 목록에서 빼려면 그 줄을 지웁니다. |
 | `[Program]` | `StopAt` | 이 시각에 자동으로 종료 (예: `18:30`). 비워 두면 직접 끌 때까지 |
 | | `PollSeconds` | 받은 편지함 확인 간격 (초, 기본 10) |
-| | `AskNumbers` | Work order·MR 번호·휴대폰·받는 사람 입력 창을 띄울지 (`false`: 빈칸으로 표시, 받는 사람·참조는 기본값) |
+| | `AskNumbers` | Work order·MR 번호·휴대폰·받는 사람 입력 창을 띄울지 (`false`: 묻지 않고 비워 둠, 받는 사람·참조는 기본값) |
 | | `SkipReplies`, `MaxAgeHours`, `MarkCategory` | 회신·전달 메일 제외, 오래된 메일 제외 (시간), 변환한 메일에 붙일 분류 |
 | | `AskEarlierMails` | 켤 때 켜기 전에 받은 요청 메일을 지금 변환할지 물어봄 (기본 `true`) |
 
-- 입력 창을 비워 두면 초안에 노란색 빈칸(`WO-________` 등)으로 남습니다. 제목·본문에 `WO-…` 번호가 있으면 입력 창에 미리 채웁니다.
+- 입력 창을 비워 두면 초안의 Work order 는 `WO-` 만 넣고, MR 번호·연락처는 비워 둡니다. MR 번호가 없으면 본문 첫 줄(`MR 번호`)도 넣지 않습니다.
+  제목은 `[DN Request] WO- + 병원 +` 처럼 되므로 초안에서 번호를 이어서 적으면 됩니다. 제목·본문에 `WO-…` 번호가 있으면 입력 창에 미리 채웁니다.
 - 실행 파일 폴더에 쓸 수 없으면 설정·기록 파일은 `%APPDATA%\DNRequestAuto` 에 둡니다.
 
 ### 동작 규칙
@@ -230,14 +231,15 @@ npm run build:desktop   # .NET SDK 8 → desktop/bin/Release/net48/DNRequestAuto
 | `CFG_CC` | 참조. `{engineerEmail}` = 요청한 엔지니어 | `"{engineerEmail}; scm-dl@example.com"` |
 | `CFG_ENGINEERS` | 엔지니어 목록 `이름\|휴대폰\|메일 또는 표시 이름` 을 `;` 로 연결 | `"홍길동\|010-0000-0000\|Hong, Gildong"` |
 | `CFG_SHARED_MAILBOX` | 요청 메일이 내 받은 편지함이 아니라 **공유 사서함**(팀 공용 계정)으로 오면 그 표시 이름 | `"Team.Service"` |
-| `CFG_ASK_NUMBERS` | Work order·MR 번호·휴대폰을 입력 창으로 물어볼지 (`False`: 빈칸으로 표시만) | `True` |
+| `CFG_ASK_NUMBERS` | Work order·MR 번호·휴대폰을 입력 창으로 물어볼지 (`False`: 묻지 않고 비워 둠) | `True` |
 | `CFG_AUTO_ENABLED` | `False` 면 자동 변환을 끄고 수동 변환만 | `True` |
 | 그 밖 | 제목·DN Level 표기·Order 행 문구·부품 공식 명칭·표 분리 | 브라우저 변환기 설정과 같음 |
 
 - 목록에 없는 엔지니어는 처음 한 번 휴대폰 번호를 묻고, 그 PC 에 기억해 다음부터 자동으로 씁니다.
 - 참조의 `{engineerEmail}` 은 엔지니어 목록의 메일, 없으면 요청 메일을 보낸 사람입니다.
 - 제목·본문에 `WO-…` 번호가 있으면 Work order 는 묻지 않습니다.
-- 입력 창을 비워 두면 초안에 노란색 빈칸(`WO-________` 등)으로 남고, 빈칸이 남은 채 **보내기**를 누르면 한 번 더 확인합니다.
+- 입력 창을 비워 두면 초안의 Work order 는 `WO-` 만 넣고 MR 번호·연락처는 비워 둡니다 (MR 번호가 없으면 본문 첫 줄도 넣지 않음).
+  제목의 Work order(`WO-` 뒤)나 MR 번호(끝의 `+` 뒤)가 빈 채 **보내기**를 누르면 한 번 더 확인합니다.
 
 ### 동작 규칙
 

@@ -99,10 +99,9 @@ namespace DnRequest
 
     public static class Converter
     {
-        // 원본에 없어 비워 둔 값 (placeholders: true 일 때. 보내기 전에 확인하도록 노란색으로 표시)
-        public const string PlaceholderWo = "WO-________";
-        public const string PlaceholderCaseNo = "_________";
-        public const string PlaceholderPhone = "010-____-____";
+        // 원본에 없어 비워 둔 Work order (placeholders: true 일 때): 초안에서 번호만 이어서 적도록 "WO-" 만 넣는다.
+        // MR 번호·연락처는 비워 두고, MR 번호가 없으면 본문 첫 줄("MR 번호")도 넣지 않는다.
+        public const string PlaceholderWo = "WO-";
 
         private sealed class Field
         {
@@ -748,7 +747,7 @@ namespace DnRequest
         }
 
         /// <param name="placeholders">
-        /// true: 빈 Work order / MR 번호 / 연락처를 "____" 빈칸으로 넣고 노란색으로 표시 (Outlook 초안용).
+        /// true: 빈 Work order 를 "WO-" 로 넣음 (Outlook 초안용. MR 번호·연락처는 비워 둠).
         /// false: 브라우저 변환기와 같이 비워 둠.
         /// </param>
         public static RenderedEmail RenderEmail(RequestModel m, ConverterSettings s, bool placeholders = false)
@@ -760,8 +759,6 @@ namespace DnRequest
             if (placeholders)
             {
                 if (wo.Length == 0) wo = PlaceholderWo;
-                if (caseNo.Length == 0) caseNo = PlaceholderCaseNo;
-                if (phone.Length == 0) phone = PlaceholderPhone;
             }
             var vars = new Dictionary<string, string>
             {
@@ -775,7 +772,8 @@ namespace DnRequest
             var outp = new RenderedEmail
             {
                 Subject = FillTemplate(s.SubjectTemplate, vars),
-                Heading = FillTemplate(s.HeadingTemplate, vars),
+                // 본문 첫 줄(예: "MR 800000001")은 MR 번호가 비어 있으면 넣지 않는다
+                Heading = caseNo.Length == 0 && (s.HeadingTemplate ?? "").Contains("{caseNo}") ? "" : FillTemplate(s.HeadingTemplate, vars),
                 To = SplitRecipients(FillTemplate(s.To, vars)),
                 Cc = SplitRecipients(FillTemplate(s.Cc, vars)),
             };
@@ -798,7 +796,7 @@ namespace DnRequest
                 : new List<List<RenderedRow>> { outp.Rows };
             string note = CleanText(m.Note);
 
-            Func<string, string> cell = v => placeholders ? MarkPlaceholders(EscapeHtml(v)) : EscapeHtml(v);
+            Func<string, string> cell = EscapeHtml;
             var html = new StringBuilder("<div style=\"font-family:" + Font + ";font-size:10pt;color:#000000;\">");
             if (intro.Length > 0) html.Append(Para(EscapeHtml(intro), "0 0 8px 0", false));
             if (outp.Heading.Length > 0) html.Append(Para(cell(outp.Heading), "0 0 8px 0", false));
@@ -808,14 +806,6 @@ namespace DnRequest
             html.Append("</div>");
             outp.Html = html.ToString();
             return outp;
-        }
-
-        private static string MarkPlaceholders(string html)
-        {
-            const string mark = "<span style=\"background:#FFFF00\">";
-            return html.Replace(PlaceholderCaseNo, mark + PlaceholderCaseNo + "</span>")
-                .Replace(PlaceholderWo, mark + PlaceholderWo + "</span>")
-                .Replace(PlaceholderPhone, mark + PlaceholderPhone + "</span>");
         }
 
         /// <summary>메일 제목·본문에 WO 번호가 적혀 있으면 사용</summary>

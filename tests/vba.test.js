@@ -144,6 +144,13 @@ test('부품 칸(ParseParts) = converter.js parseParts', () => {
     'coil 12345678901234 2개',
     '453530335876 FRU C coil x3',
     'HEAD COIL x2',
+    '12NC: 453530335876 / 2EA',
+    'P/N 453530335876 1 EA',
+    '12NC: 453530335876 FRU, DS HEAD 1개',
+    'Part No. 453530335876 - 1',
+    '– 453530335876  1 개',
+    '453530335876',
+    'Partial coil – 453530335876 1개',
   ];
   for (const s of inputs) assert.deepEqual(plain(m.call('ParseParts', s)), C.parseParts(s), JSON.stringify(s));
 });

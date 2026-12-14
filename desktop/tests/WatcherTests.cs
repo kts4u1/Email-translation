@@ -160,6 +160,9 @@ namespace DnRequest.Tests
                 Eq(1, o.Confirms.Count, "한 번 물어봄");
                 var msg = o.Confirms[0];
                 Check(msg.Contains("2개") && msg.Contains(Subject) && msg.Contains("두리병원") && msg.Contains("12-14 07:00"), "안내\n" + msg);
+                Eq(1, o.App.Drafts.Count, "첫 메일의 초안 (다음 메일은 이 초안을 보낸 뒤)");
+                Eq(1, o.Watcher.Waiting, "기다리는 메일");
+                o.Tick();
                 Eq(2, o.App.Drafts.Count, "두 메일 변환");
                 Eq("한빛대병원", o.Asked[0].Hospital, "오래된 것부터");
                 Eq("두리병원", o.Asked[1].Hospital, "그다음");
@@ -368,9 +371,10 @@ namespace DnRequest.Tests
                 Request(o, rows: WithEngineer("김철수"), edit: m => { m.Sender = null; m.SenderEmailAddress = "cheolsu@example.org"; });
                 Request(o, rows: WithEngineer("이영희"), minutesAgo: -0.1, edit: m => { m.Sender = new FakeAddressEntry(); m.SenderEmailAddress = "/O=EXCHANGE/CN=X"; m.SenderName = "Lee, Younghee"; });
                 o.Tick();
+                o.Tick();
                 Eq(2, o.App.Drafts.Count, "초안 수");
-                Eq("Lee, Younghee", o.App.Drafts[0].Cc[0], "이름 (최근 메일부터 처리)");
-                Eq("cheolsu@example.org", o.App.Drafts[1].Cc[0], "메일 주소");
+                Eq("cheolsu@example.org", o.App.Drafts[0].Cc[0], "메일 주소 (먼저 받은 메일부터 처리)");
+                Eq("Lee, Younghee", o.App.Drafts[1].Cc[0], "이름");
             });
 
             Case("일시 중지 중에 받은 메일은 다시 시작해도 변환하지 않음", () =>
@@ -431,6 +435,200 @@ namespace DnRequest.Tests
                 o.Tick();
                 Eq(1, o.App.Drafts.Count, "초안 수");
                 Check(o.Logs.Any(l => l.StartsWith("부품 정보 없음")), "부품 없는 메일은 기록만");
+            });
+
+            Case("요청 메일이 연달아 오면 받은 순서대로 하나씩: 앞 초안을 보내거나 닫으면 다음 입력 창", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                o.Now = o.Now.AddMinutes(5);
+                var a = Request(o, "MR / CM / 가람병원 / DN 1개", minutesAgo: 3);
+                var b = Request(o, "MR / CM / 나래병원 / DN 1개", minutesAgo: 2);
+                var c = Request(o, "MR / CM / 다솜병원 / DN 1개", minutesAgo: 1);
+                o.Tick();
+                Eq(1, o.Asked.Count, "입력 창은 하나만");
+                Eq("가람병원", o.Asked[0].Hospital, "먼저 받은 메일부터");
+                Eq(2, o.Asked[0].Waiting, "입력 창에 기다리는 메일 수");
+                Check(o.Asked[0].CheckWaiting != null, "입력 창에서 새 메일 확인");
+                Eq(1, o.App.Drafts.Count, "초안 하나");
+                Eq(2, o.Watcher.Waiting, "기다리는 메일");
+                Check(o.Watcher.WaitingForDraft, "초안 창이 열려 있어 기다림");
+                Check(o.Logs.Any(l => l.Contains("요청 메일 받음 (대기 3번째)") && l.Contains("다솜병원")), "대기 순서 기록\n" + string.Join("\n", o.Logs));
+
+                o.Tick(1);
+                o.Tick(1);
+                Eq(1, o.Asked.Count, "초안 창이 열려 있는 동안은 다음 입력 창을 띄우지 않음");
+
+                o.App.Drafts[0].Closed = true; // 보냄
+                o.Tick();
+                Eq(2, o.Asked.Count, "초안을 보내면 다음 메일");
+                Eq("나래병원", o.Asked[1].Hospital, "두 번째로 받은 메일");
+                Eq(1, o.Asked[1].Waiting, "남은 메일");
+                o.App.Drafts[1].Closed = true; // 닫음
+                o.Tick();
+                Eq("다솜병원", o.Asked[2].Hospital, "세 번째");
+                Eq(0, o.Asked[2].Waiting, "남은 메일 없음");
+                Eq(0, o.Watcher.Waiting, "대기열 비움");
+                Check(a.Categories == "DN 변환" && b.Categories == "DN 변환" && c.Categories == "DN 변환", "모두 변환 표시");
+                Eq(3, o.App.Drafts.Count, "초안 셋");
+                Eq(0, o.Notices.Count, "한꺼번에 받은 메일은 따로 알리지 않음");
+            });
+
+            Case("입력 창이 떠 있는 동안 온 요청 메일도 대기열에 넣고 알림, 입력 창의 대기 수가 늘어남", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                int seenWaiting = -1;
+                o.DuringAsk = req =>
+                {
+                    if (o.Asked.Count != 1) return;
+                    o.Now = o.Now.AddMinutes(1);
+                    Request(o, "MR / CM / 두리병원 / DN 1개");
+                    seenWaiting = req.CheckWaiting();
+                };
+                Request(o);
+                o.Tick();
+                Eq(1, seenWaiting, "입력 창에서 확인한 대기 수");
+                Eq(1, o.Asked.Count, "입력 창은 하나만");
+                Eq(1, o.App.Drafts.Count, "초안 하나");
+                Eq(1, o.Notices.Count, "알림");
+                Check(o.Notices[0].Contains("1개") && o.Notices[0].Contains("받은 순서대로"), "알림 내용\n" + o.Notices[0]);
+                Eq(1, o.Watcher.Waiting, "기다리는 메일");
+                o.SendOpenDrafts();
+                o.Tick();
+                Eq(2, o.Asked.Count, "앞 초안을 보낸 뒤 다음 메일");
+                Eq("두리병원", o.Asked[1].Hospital, "입력 창이 떠 있는 동안 받은 메일");
+                Eq(1, o.Notices.Count, "알림은 한 번");
+            });
+
+            Case("앞 초안 창이 열려 있을 때 새 요청 메일이 오면 알림, 기다리는 동안 상태 표시", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                Request(o);
+                o.Tick();
+                Request(o, "MR / CM / 두리병원 / DN 1개");
+                o.Tick();
+                Eq(1, o.Asked.Count, "기다림");
+                Eq(1, o.Notices.Count, "알림");
+                Check(o.Watcher.WaitingForDraft && o.Watcher.Waiting == 1, "상태");
+                Check(o.Logs.Count(l => l.StartsWith("초안 창이 열려 있어")) == 1, "기다림 기록은 한 번");
+            });
+
+            Case("건너뛰기 하면 초안이 없으니 다음 메일이 바로 뜸", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                o.Now = o.Now.AddMinutes(5);
+                Request(o, "MR / CM / 가람병원 / DN 1개", minutesAgo: 2);
+                Request(o, "MR / CM / 나래병원 / DN 1개", minutesAgo: 1);
+                o.Answers.Enqueue(null);
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1" });
+                o.Tick();
+                Eq(2, o.Asked.Count, "두 입력 창");
+                Eq(1, o.App.Drafts.Count, "두 번째 메일만 초안");
+                Eq("MR / CM / 나래병원 / DN 1개", o.App.Drafts[0].Subject, "초안");
+            });
+
+            Case("기다리는 동안 직접 변환했거나 지운 메일은 건너뜀", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                o.Now = o.Now.AddMinutes(5);
+                Request(o, "MR / CM / 가람병원 / DN 1개", minutesAgo: 3);
+                var b = Request(o, "MR / CM / 나래병원 / DN 1개", minutesAgo: 2);
+                Request(o, "MR / CM / 다솜병원 / DN 1개", minutesAgo: 1, edit: m => m.BodyFailures = 0);
+                o.Tick();
+                b.Categories = "DN 변환";                 // 기다리는 동안 직접 변환
+                o.Inbox.All.Last().Class = 0;             // 지웠거나 다른 항목이 됨
+                o.SendOpenDrafts();
+                o.Tick();
+                Eq(1, o.Asked.Count, "다시 묻지 않음");
+                Check(o.Logs.Any(l => l.Contains("이미 변환한 메일") && l.Contains("나래병원")), "건너뛴 이유\n" + string.Join("\n", o.Logs));
+                Eq(0, o.Watcher.Waiting, "대기열 비움");
+            });
+
+            Case("다음 요청 메일 지금 열기: 초안 창을 닫지 않아도 바로, WaitForDraft = false 면 기다리지 않음", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                o.Now = o.Now.AddMinutes(5);
+                Request(o, "MR / CM / 가람병원 / DN 1개", minutesAgo: 2);
+                Request(o, "MR / CM / 나래병원 / DN 1개", minutesAgo: 1);
+                o.Tick();
+                Eq(1, o.Asked.Count, "기다림");
+                Check(o.Watcher.OpenNextNow(), "지금 열기");
+                Eq(2, o.Asked.Count, "다음 메일");
+                Eq("나래병원", o.Asked[1].Hospital, "다음 메일");
+                Check(!o.Watcher.OpenNextNow(), "기다리는 메일이 없으면 아무것도 안 함");
+
+                var p = new FakeOutlook(Settings(s => s.WaitForDraft = false));
+                p.Tick();
+                p.UserSendsDrafts = false;
+                p.Now = p.Now.AddMinutes(5);
+                Request(p, "MR / CM / 가람병원 / DN 1개", minutesAgo: 2);
+                Request(p, "MR / CM / 나래병원 / DN 1개", minutesAgo: 1);
+                p.Tick();
+                Eq(2, p.App.Drafts.Count, "기다리지 않고 받은 순서대로");
+                Eq("MR / CM / 가람병원 / DN 1개", p.App.Drafts[0].Subject, "먼저 받은 메일부터");
+            });
+
+            Case("초안 창 찾기: 같은 개체가 아니어도 보내지 않은 같은 제목의 창이면 열린 것, 원본 메일 창은 무시", () =>
+            {
+                var o = Started();
+                o.UserSendsDrafts = false;
+                o.App.InspectorReturnsCopy = true;
+                o.Now = o.Now.AddMinutes(5);
+                var a = Request(o, "MR / CM / 가람병원 / DN 1개", minutesAgo: 2);
+                Request(o, "MR / CM / 나래병원 / DN 1개", minutesAgo: 1);
+                o.Tick();
+                o.App.OtherWindows.Add(a);               // 사용자가 원본 메일(받은 메일, 같은 제목)을 열어 둠
+                o.Tick();
+                Eq(1, o.Asked.Count, "초안 창이 열려 있으면 기다림");
+                o.SendOpenDrafts();
+                o.Tick();
+                Eq(2, o.Asked.Count, "초안을 보내면 다음 메일 (원본 메일 창이 열려 있어도)");
+            });
+
+            Case("기록 파일: 숨김 폴더(%LOCALAPPDATA%\\DNRequestAuto)에 두고, 실행 파일 옆에 남은 예전 기록은 옮김", () =>
+            {
+                string root = Path.Combine(Path.GetTempPath(), "dnreq-log-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string desktop = Path.Combine(root, "Desktop", "DNRequestAuto");
+                    string local = Path.Combine(root, "AppData", "Local");
+                    Directory.CreateDirectory(desktop);
+                    string dir = LogFiles.Folder(local, desktop);
+                    Eq(Path.Combine(local, "DNRequestAuto"), dir, "기록 폴더");
+                    Check(Directory.Exists(dir), "폴더를 만듦");
+                    Eq(desktop, LogFiles.Folder("", desktop), "LOCALAPPDATA 를 모르면 실행 파일 옆");
+
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log"), "예전 기록\r\n", new UTF8Encoding(true));
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log.old"), "더 예전 기록\r\n", new UTF8Encoding(true));
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.ini"), "[Mail]\r\n");
+                    Eq(2, LogFiles.MoveOld(desktop, dir), "두 파일을 옮김");
+                    Check(!File.Exists(Path.Combine(desktop, "DNRequest.log")) && !File.Exists(Path.Combine(desktop, "DNRequest.log.old")), "실행 파일 옆에는 기록이 남지 않음");
+                    Check(File.Exists(Path.Combine(desktop, "DNRequest.ini")), "설정 파일은 그대로");
+                    Eq("예전 기록\r\n", File.ReadAllText(Path.Combine(dir, "DNRequest.log")), "옮긴 기록");
+                    Eq(0, LogFiles.MoveOld(desktop, dir), "다시 옮길 것 없음");
+
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log"), "또 남은 기록\r\n", new UTF8Encoding(true));
+                    Eq(1, LogFiles.MoveOld(desktop, dir), "새 위치에 기록이 있어도 옮김");
+                    Eq("또 남은 기록\r\n예전 기록\r\n", File.ReadAllText(Path.Combine(dir, "DNRequest.log")), "예전 기록을 앞에 붙임");
+                    Eq(0, LogFiles.MoveOld(dir, dir), "같은 폴더면 아무것도 안 함");
+                }
+                finally
+                {
+                    try { Directory.Delete(root, true); } catch (Exception) { }
+                }
+            });
+
+            Case("설정 파일: WaitForDraft", () =>
+            {
+                Check(AppSettings.Parse(AppSettings.DefaultText).WaitForDraft, "기본값 true");
+                Check(AppSettings.DefaultText.Contains("WaitForDraft = true"), "설정 파일 기본 글");
+                var s = AppSettings.Parse("[Program]\r\nWaitForDraft = false\r\n");
+                Check(!s.WaitForDraft && s.Warnings.Count == 0, "false 읽기");
             });
 
             Case("선택한 메일 변환: 회신·이미 변환한 메일도 변환", () =>

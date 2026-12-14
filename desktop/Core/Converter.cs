@@ -494,6 +494,8 @@ namespace DnRequest
             s = OneLine(s);
             s = JsRegex.Replace(s, @"^[\s,;\/|•·\-–—]+", "", "", false);
             s = JsRegex.Replace(s, @"^\d{1,2}[.)]\s+", "", "", false);
+            s = JsRegex.Replace(s, @"[\s,;:\/|\-–—(\[]+$", "", "", false);
+            s = JsRegex.Replace(s, @"^(12\s*nc|p\/?n|part\s*(no\.?|#))(?![a-z])\s*[:=]?\s*", "", "i", false);
             s = JsRegex.Replace(s, @"[(\[]?\s*(12\s*nc|p\/?n|part\s*(no\.?|#))\s*[:=]?\s*$", "", "i", false);
             s = JsRegex.Replace(s, @"[\s,;:\/|\-–—(\[]+$", "", "", false);
             return JsTrim(s);

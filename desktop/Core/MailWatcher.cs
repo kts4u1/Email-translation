@@ -16,6 +16,10 @@ namespace DnRequest
         public string To = "", Cc = "";
         /// <summary>주소록: 받는 사람 / 참조로 많이 쓴 주소부터</summary>
         public List<string> ToSuggestions = new List<string>(), CcSuggestions = new List<string>();
+        /// <summary>이 메일 다음에 기다리는 요청 메일 수</summary>
+        public int Waiting;
+        /// <summary>입력 창이 떠 있는 동안 새 요청 메일을 확인해 기다리는 수를 돌려줌 (없으면 null)</summary>
+        public Func<int> CheckWaiting;
     }
 
     /// <summary>입력 창의 답 (null = 건너뛰기)</summary>
@@ -46,6 +50,8 @@ namespace DnRequest
         void Info(string message);
         /// <summary>예 / 아니요</summary>
         bool Confirm(string message);
+        /// <summary>잠깐 보이는 알림 (작업을 막지 않음)</summary>
+        void Notify(string message);
     }
 
     /// <summary>실행 중인 Outlook (없으면 null)</summary>
@@ -60,6 +66,8 @@ namespace DnRequest
     /// 받은 편지함을 주기적으로 확인해, 프로그램이 켜져 있는 동안 받은 요청 메일을
     /// DN Request 초안(보내기 직전 상태의 새 메일 창)으로 띄운다.
     /// 켜기 전(또는 일시 중지 중)에 받은 메일은 Outlook 이 나중에 동기화해 보여 줘도 변환하지 않는다.
+    /// 요청 메일은 대기열에 받은 순서대로 넣고 하나씩 처리한다: 입력 창은 한 번에 하나, 그리고
+    /// (WaitForDraft) 앞 메일의 초안 창을 보내거나 닫은 뒤에 다음 입력 창을 띄운다.
     /// Outlook 객체는 dynamic(지연 바인딩)으로 다룬다. 테스트에서는 같은 이름의 가짜 객체를 쓴다.
     /// </summary>
     public sealed class MailWatcher
@@ -96,8 +104,25 @@ namespace DnRequest
         private readonly HashSet<string> seen = new HashSet<string>();
         private readonly Dictionary<string, int> failures = new Dictionary<string, int>();
         private DateTime watchingSince;
-        private bool busy;
+        /// <summary>받은 편지함을 확인하는 중 (다시 들어오지 않게)</summary>
+        private bool scanning;
+        /// <summary>입력 창·초안을 띄우는 중 (한 번에 하나만)</summary>
+        private bool handling;
+        /// <summary>입력 창이 떠 있는 동안 Outlook 연결이 끊겼으면, 끝난 뒤에 다시 연결</summary>
+        private bool reconnectAfter;
         private bool checkedEarlier;
+
+        /// <summary>변환을 기다리는 요청 메일 (받은 순서)</summary>
+        private sealed class Pending
+        {
+            public string Id = "", Subject = "";
+            public dynamic Mail;
+            public DateTime Received;
+        }
+        private readonly List<Pending> queue = new List<Pending>();
+        /// <summary>마지막으로 띄운 초안 (이 창이 닫히면 다음 요청 메일)</summary>
+        private dynamic openDraft;
+        private string openDraftSubject = "";
 
         public WatchState State { get; private set; } = WatchState.NoOutlook;
         public bool Paused { get; private set; }
@@ -108,6 +133,12 @@ namespace DnRequest
         public string LastSummary { get; private set; } = "";
         /// <summary>이 시각 이후에 받은 메일만 자동 변환 (켠 시각 / 다시 시작한 시각)</summary>
         public DateTime WatchingSince => watchingSince;
+        /// <summary>변환을 기다리는 요청 메일 수</summary>
+        public int Waiting => queue.Count;
+        /// <summary>앞 메일의 초안 창이 열려 있어 다음 요청 메일을 기다리는 중</summary>
+        public bool WaitingForDraft { get; private set; }
+        /// <summary>입력 창·초안을 띄우는 중</summary>
+        public bool Busy => handling || scanning;
 
         /// <param name="store">엔지니어 휴대폰·주소록·기본 받는 사람을 설정 파일에 저장</param>
         public MailWatcher(Func<AppSettings> settings, IOutlookConnector connector, IUserInterface ui,
@@ -148,13 +179,43 @@ namespace DnRequest
         public WatchState Poll()
         {
             if (Paused) return State = WatchState.Paused;
-            if (busy) return State;
-            busy = true;
+            if (scanning || handling) return State;
+            var s = settings();
+            if (!Scan(s)) return State;
+            ProcessQueue(s, false);
+            return State;
+        }
+
+        /// <summary>
+        /// 입력 창이 떠 있는 동안에도 부를 수 있다: 새 요청 메일을 대기열에 넣기만 하고 기다리는 수를 돌려준다
+        /// </summary>
+        public int CheckWaiting()
+        {
+            if (!Paused && !scanning) Scan(settings());
+            return queue.Count;
+        }
+
+        /// <summary>앞 메일의 초안 창이 열려 있어도 다음 요청 메일을 지금 띄운다 (아이콘 메뉴)</summary>
+        public bool OpenNextNow()
+        {
+            if (scanning || handling || queue.Count == 0) return false;
+            if (!Connect()) return false;
+            ProcessQueue(settings(), true);
+            return true;
+        }
+
+        /// <summary>받은 편지함을 확인해 새 요청 메일을 대기열에 넣는다</summary>
+        private bool Scan(AppSettings s)
+        {
+            scanning = true;
             try
             {
-                if (!Connect()) return State = WatchState.NoOutlook;
-                var s = settings();
-                if (!checkedEarlier)
+                if (!Connect())
+                {
+                    State = WatchState.NoOutlook;
+                    return false;
+                }
+                if (!checkedEarlier && !handling)
                 {
                     checkedEarlier = true;
                     if (s.AskEarlierMails) OfferEarlierMails(s);
@@ -187,35 +248,50 @@ namespace DnRequest
                         Release(items);
                     }
                 }
-                foreach (var entry in fresh) Handle(entry.Key, entry.Value, s);
+                var added = new List<Pending>();
+                foreach (var entry in fresh)
+                {
+                    var p = Check(entry.Key, entry.Value, s);
+                    if (p != null) added.Add(p);
+                }
+                Enqueue(added);
                 LastChecked = now();
                 LastSummary = string.Join(", ", summary);
                 LastError = "";
-                return State = WatchState.Running;
+                State = WatchState.Running;
+                return true;
             }
             catch (Exception e)
             {
-                // Outlook 이 꺼졌거나 바쁨: 다음 확인 때 다시 연결
-                Disconnect();
+                // Outlook 이 꺼졌거나 바쁨: 다음 확인 때 다시 연결.
+                // 입력 창이 떠 있는 동안에는 지금 쓰는 연결을 끊지 않고, 끝난 뒤에 끊는다
+                if (handling) reconnectAfter = true;
+                else Disconnect();
                 if (LastError != e.Message) log("Outlook 확인 실패: " + e.Message);
                 LastError = e.Message;
-                return State = WatchState.Error;
+                State = WatchState.Error;
+                return false;
             }
             finally
             {
-                busy = false;
+                scanning = false;
             }
         }
 
-        /// <summary>새로 보인 메일 하나: 요청 메일이면 변환, 요청 메일 같은데 건너뛰면 이유를 기록</summary>
-        private void Handle(string id, dynamic mail, AppSettings s)
+        /// <summary>
+        /// 새로 보인 메일 하나: 자동 변환할 요청 메일이면 대기열 항목을 돌려준다.
+        /// 요청 메일 같은데 건너뛰면 이유를 기록하고, 아직 읽지 못한 메일은 다음 확인 때 다시 본다
+        /// </summary>
+        private Pending Check(string id, dynamic mail, AppSettings s)
         {
             string subject = "";
             string reason;
+            DateTime received;
             try
             {
                 subject = (string)mail.Subject ?? "";
                 reason = SkipReason(mail, s, true);
+                received = (DateTime)mail.ReceivedTime;
             }
             catch (Exception e)
             {
@@ -232,24 +308,124 @@ namespace DnRequest
                 {
                     log("메일 확인 실패, 건너뜀: " + subject + " - " + e.Message);
                 }
-                return;
+                return null;
             }
-            if (reason == null)
+            if (reason == null) return new Pending { Id = id, Mail = mail, Subject = subject, Received = received };
+            if (reason != NotRequest) log("건너뜀 (" + reason + "): " + subject);
+            return null;
+        }
+
+        /// <summary>받은 순서대로 대기열 끝에 넣는다. 앞 메일을 처리하는 중이면 알림</summary>
+        private void Enqueue(List<Pending> added)
+        {
+            if (added.Count == 0) return;
+            bool behind = handling || queue.Count > 0 || openDraft != null;
+            foreach (var p in added.OrderBy(x => x.Received))
             {
-                log("요청 메일 받음: " + subject);
+                if (queue.Any(q => q.Id == p.Id)) continue;
+                queue.Add(p);
+                log("요청 메일 받음" + (behind || queue.Count > 1 ? " (대기 " + queue.Count + "번째)" : "") + ": " + p.Subject);
+            }
+            if (behind)
+            {
+                ui.Notify("새 요청 메일 " + added.Count + "개를 받았습니다. (기다리는 메일 " + queue.Count + "개)\n"
+                    + "지금 메일의 초안을 보내거나 닫으면 받은 순서대로 이어서 뜹니다.");
+            }
+        }
+
+        /// <summary>
+        /// 대기열의 요청 메일을 받은 순서대로 하나씩 변환한다.
+        /// WaitForDraft 이면 앞 메일의 초안 창이 열려 있는 동안 기다린다 (force: 기다리지 않음)
+        /// </summary>
+        private void ProcessQueue(AppSettings s, bool force)
+        {
+            if (handling) return;
+            while (queue.Count > 0)
+            {
+                if (!force && s.WaitForDraft && DraftOpen())
+                {
+                    if (!WaitingForDraft) log("초안 창이 열려 있어 다음 요청 메일은 기다림 (대기 " + queue.Count + "개)");
+                    WaitingForDraft = true;
+                    return;
+                }
+                force = false;
+                WaitingForDraft = false;
+                var p = queue[0];
+                queue.RemoveAt(0);
+                handling = true;
                 try
                 {
-                    Convert(mail, false, s);
+                    Handle(p, s);
                 }
-                catch (Exception e)
+                finally
                 {
-                    log("메일 처리 중 오류: " + e.Message);
+                    handling = false;
+                }
+                if (reconnectAfter)
+                {
+                    reconnectAfter = false;
+                    Disconnect();
+                    return;
                 }
             }
-            else if (reason != NotRequest)
+            WaitingForDraft = false;
+        }
+
+        /// <summary>대기열에서 꺼낸 요청 메일 하나 변환 (기다리는 동안 직접 변환했으면 건너뜀)</summary>
+        private void Handle(Pending p, AppSettings s)
+        {
+            try
             {
-                log("건너뜀 (" + reason + "): " + subject);
+                string reason = SkipReason(p.Mail, s, false);
+                if (reason != null)
+                {
+                    if (reason != NotRequest) log("건너뜀 (" + reason + "): " + p.Subject);
+                    return;
+                }
             }
+            catch (Exception e)
+            {
+                log("메일을 열지 못해 건너뜀 (지웠거나 옮김): " + p.Subject + " - " + e.Message);
+                return;
+            }
+            try
+            {
+                Convert(p.Mail, false, s);
+            }
+            catch (Exception e)
+            {
+                log("메일 처리 중 오류: " + e.Message);
+            }
+        }
+
+        /// <summary>마지막으로 띄운 초안 창이 아직 열려 있는지 (보냈거나 닫았으면 false)</summary>
+        private bool DraftOpen()
+        {
+            if (openDraft == null || app == null) return false;
+            bool open = false;
+            try
+            {
+                dynamic inspectors = app.Inspectors;
+                int n = (int)inspectors.Count;
+                for (int i = 1; i <= n && !open; i++)
+                {
+                    dynamic item = inspectors.Item(i).CurrentItem;
+                    if (item == null) continue;
+                    if (ReferenceEquals((object)item, (object)openDraft)) open = true;
+                    // 같은 개체로 돌려주지 않는 경우: 보내지 않은 메일이고 제목이 같으면 그 초안으로 본다
+                    else if ((int)item.Class == OlMail && !(bool)item.Sent && ((string)item.Subject ?? "") == openDraftSubject) open = true;
+                }
+            }
+            catch (Exception)
+            {
+                open = false;
+            }
+            if (!open)
+            {
+                openDraft = null;
+                openDraftSubject = "";
+            }
+            return open;
         }
 
         /// <summary>켜기 전에 받은 요청 메일(MaxAgeHours 안, 아직 변환하지 않음)이 있으면 지금 변환할지 묻는다</summary>
@@ -293,19 +469,22 @@ namespace DnRequest
                 log("켜기 전에 받은 요청 메일은 변환하지 않음");
                 return;
             }
+            // 받은 순서대로 대기열에 넣는다 (켠 뒤에 받은 메일보다 앞)
+            var list = new List<Pending>();
             foreach (var entry in earlier)
             {
                 seen.Add(entry.Key);
                 try
                 {
-                    log("켜기 전에 받은 요청 메일 변환: " + (string)entry.Value.Subject);
-                    Convert(entry.Value, false, s);
+                    list.Add(new Pending { Id = entry.Key, Mail = entry.Value, Subject = (string)entry.Value.Subject ?? "", Received = (DateTime)entry.Value.ReceivedTime });
                 }
                 catch (Exception e)
                 {
-                    log("메일 처리 중 오류: " + e.Message);
+                    log("메일을 읽지 못함: " + e.Message);
                 }
             }
+            queue.InsertRange(0, list.Where(p => !queue.Any(q => q.Id == p.Id)));
+            log("켜기 전에 받은 요청 메일 " + list.Count + "개를 받은 순서대로 변환");
         }
 
         private bool Connect()
@@ -557,6 +736,8 @@ namespace DnRequest
                     Cc = string.Join("; ", cc),
                     ToSuggestions = AddressBook.Suggest(s.AddressBook, "to", null, 30),
                     CcSuggestions = AddressBook.Suggest(s.AddressBook, "cc", null, 30),
+                    Waiting = queue.Count,
+                    CheckWaiting = manual ? (Func<int>)null : CheckWaiting,
                 });
                 if (answer == null)
                 {
@@ -584,7 +765,15 @@ namespace DnRequest
                 }
             }
 
-            ShowDraft(model, s, "", to, cc);
+            openDraft = ShowDraft(model, s, "", to, cc);
+            try
+            {
+                openDraftSubject = (string)openDraft.Subject ?? "";
+            }
+            catch (Exception)
+            {
+                openDraftSubject = "";
+            }
             Save("주소록 기록", () => store?.RecordRecipients(to, cc));
             MarkProcessed(mail, s.MarkCategory);
             Converted++;
@@ -698,8 +887,8 @@ namespace DnRequest
         /// <summary>Outlook 에서 선택한(또는 열어 둔) 메일 변환. 회신·이미 변환한 메일도 변환</summary>
         public int ConvertSelected()
         {
-            if (busy) return 0;
-            busy = true;
+            if (handling || scanning) return 0;
+            handling = true;
             try
             {
                 if (!Connect())
@@ -739,15 +928,15 @@ namespace DnRequest
             }
             finally
             {
-                busy = false;
+                handling = false;
             }
         }
 
         /// <summary>설치 확인: 예시 데이터(가상의 값)로 초안을 띄운다. 받는 사람은 넣지 않는다</summary>
         public bool SelfTest()
         {
-            if (busy) return false;
-            busy = true;
+            if (handling || scanning) return false;
+            handling = true;
             try
             {
                 if (!Connect())
@@ -784,7 +973,7 @@ namespace DnRequest
             }
             finally
             {
-                busy = false;
+                handling = false;
             }
         }
 

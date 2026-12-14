@@ -354,6 +354,8 @@
     return oneLine(s)
       .replace(/^[\s,;\/|•·\-–—]+/, '')
       .replace(/^\d{1,2}[.)]\s+/, '')
+      .replace(/[\s,;:\/|\-–—(\[]+$/, '')
+      .replace(/^(12\s*nc|p\/?n|part\s*(no\.?|#))(?![a-z])\s*[:=]?\s*/i, '')
       .replace(/[(\[]?\s*(12\s*nc|p\/?n|part\s*(no\.?|#))\s*[:=]?\s*$/i, '')
       .replace(/[\s,;:\/|\-–—(\[]+$/, '')
       .trim();

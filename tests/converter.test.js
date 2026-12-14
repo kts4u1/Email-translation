@@ -128,6 +128,31 @@ test('부품 칸 파싱: 여러 부품, 12NC 띄어쓰기, 수량 표기 변형'
   for (const none of ['', '-', 'X', '없음', 'N/A']) assert.deepEqual(C.parseParts(none), [], none);
 });
 
+test('부품 이름 없이 12NC·수량만 있으면 Part Desc. 를 비워 두고 넘어간다', () => {
+  const only = { partNo: '453530335876', desc: '', qty: 1 };
+  for (const s of ['453530335876  1 개', '– 453530335876  1 개', '453530335876 – 1개', '453530335876', 'P/N 453530335876 1 EA', 'Part No. 453530335876 - 1', '4535 303 35876 (1개)']) {
+    assert.deepEqual(C.parseParts(s), [only], s);
+  }
+  assert.deepEqual(C.parseParts('12NC: 453530335876 / 2EA'), [{ partNo: '453530335876', desc: '', qty: 2 }]);
+  assert.deepEqual(C.parseParts('12NC: 453530335876 FRU, DS HEAD 1개'), [{ partNo: '453530335876', desc: 'FRU, DS HEAD', qty: 1 }]);
+  assert.deepEqual(C.parseParts('Partial coil – 453530335876 1개'), [{ partNo: '453530335876', desc: 'Partial coil', qty: 1 }]);
+  assert.deepEqual(C.parseParts('453530335876 1개\nFRU B – 453560000001 2개'), [
+    only,
+    { partNo: '453560000001', desc: 'FRU B', qty: 2 },
+  ]);
+
+  // 메일 전체: 이름 칸만 비고 나머지(행 수·수량·DN Level·보내는곳)는 그대로, 경고도 없음
+  const html = S.requestHtml.replace(/FRU, DS HEAD 32 CH 3\.0T &#8211; /g, '');
+  const m = C.createRequest(C.parseEmail({ html, subject: S.subject }), {});
+  m.wo = 'WO-10000001';
+  m.phone = '010-0000-0000';
+  const out = C.renderEmail(m, {});
+  assert.deepEqual(out.rows.map((r) => [r.type, r.partNo, r.desc, r.qty]), [['DN', '453530335876', '', '1'], ['Order', '453530335876', '', '1']]);
+  assert.ok(!/FRU|undefined|null/.test(out.html));
+  assert.doesNotMatch(out.text, /undefined|null/);
+  assert.ok(!out.warnings.some((w) => /Desc|부품 이름/.test(w.msg)), JSON.stringify(out.warnings));
+});
+
 test('DN 부품만 있거나 Order 부품만 있는 요청', () => {
   const html = S.requestHtml.replace(/(Order &#8211; Qty[\s\S]*?<td[^>]*><p[^>]*><b><span[^>]*>)[^<]*/, '$1X');
   const p = C.parseEmail({ html });

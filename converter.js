@@ -80,7 +80,7 @@
   // 원본 메일에 없어서 자동 변환이 불가능한 값
   const MISSING_INFO = [
     { name: 'Work order (WO-xxxxxxxx)', how: '요청 접수 후 서비스 시스템에서 발행되는 번호 → 직접 입력' },
-    { name: 'MR 번호 (본문 첫 줄·제목 끝 번호)', how: '원본 양식에 해당 칸 없음 → 직접 입력' },
+    { name: 'MR 번호 (선택, 표 위 한 줄)', how: '원본 양식에 해당 칸 없음 → 필요하면 직접 입력' },
     { name: '연락처 (받는 엔지니어 휴대폰)', how: '원본에는 고객 연락처만 있음 → 엔지니어 목록에서 자동 조회' },
     { name: '받는 사람 / 참조', how: '고정 수신자 → 설정에 한 번 입력 (요청 엔지니어는 참조에 자동 추가)' },
     { name: 'Part Desc. 공식 표기', how: '원본 표기를 그대로 사용, 필요 시 부품 목록(12NC)으로 교체' },
@@ -741,7 +741,6 @@
     const add = (level, msg) => w.push({ level, msg });
     if (!r.wo) add('error', 'Work order 번호가 없습니다. 원본 메일에 없는 값이므로 직접 입력하세요.');
     else if (!/^WO-\d+$/.test(r.wo)) add('warn', 'Work order 형식을 확인하세요: ' + r.wo);
-    if (!r.caseNo) add('warn', 'MR 번호가 비어 있습니다.');
     if (!r.subject) add('warn', '제목이 비어 있습니다. 원본 메일 제목을 1번 칸에 넣거나 설정의 제목 양식을 확인하세요.');
     if (!oneLine(m.hospital)) add('warn', '병원명을 찾지 못했습니다.');
     if (!oneLine(m.engineer)) add('error', 'Engineer(받는사람)를 찾지 못했습니다.');

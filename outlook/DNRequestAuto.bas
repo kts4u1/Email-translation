@@ -78,7 +78,7 @@ Public Function DNRequest_SharedInboxItems() As Object
     If Not (fld Is Nothing) Then Set DNRequest_SharedInboxItems = fld.Items
 End Function
 
-' Application_ItemSend 에서 호출: 제목의 Work order(WO- 뒤 번호)나 MR 번호(끝의 + 뒤)가 빈 DN Request 를 보내려 하면 한 번 더 확인
+' Application_ItemSend 에서 호출: 표의 Work order 가 "WO-" 만 있는 DN Request 를 보내려 하면 한 번 더 확인 (예전 제목 양식이면 제목의 번호도)
 Public Sub DNRequest_CheckBeforeSend(ByVal itm As Object, ByRef Cancel As Boolean)
     Dim subj As String, body As String, oldStyle As Boolean, answer As Long
     On Error Resume Next
@@ -89,7 +89,7 @@ Public Sub DNRequest_CheckBeforeSend(ByVal itm As Object, ByRef Cancel As Boolea
     ' DN Request 메일: 예전 제목 양식이거나 본문에 표 머리글(Order/DN, Work order)이 있음
     If Not oldStyle And (InStr(1, body, "Order/DN", vbTextCompare) = 0 Or InStr(1, body, "Work order", vbTextCompare) = 0) Then Exit Sub
     If RxTest("WO-(?!\d)", subj & vbLf & body) Or (oldStyle And RxTest("\+\s*$", subj)) Then
-        answer = MsgBox("Work order 번호가 비어 있습니다 (WO- 만 있음)." & vbLf & "Work order / MR 번호 / 연락처를 확인하세요." & vbLf & vbLf & "그래도 보낼까요?", vbYesNo + vbExclamation + vbDefaultButton2, APP_TITLE)
+        answer = MsgBox("Work order 번호가 비어 있습니다 (WO- 만 있음)." & vbLf & "Work order / 연락처를 확인하세요." & vbLf & vbLf & "그래도 보낼까요?", vbYesNo + vbExclamation + vbDefaultButton2, APP_TITLE)
         If answer <> vbYes Then Cancel = True
     End If
 End Sub
@@ -135,7 +135,6 @@ Public Sub DNRequest_SelfTest()
     AddTextRows rows, s
     Set m = BuildModel(rows, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개")
     m("wo") = "WO-10000001"
-    m("caseNo") = "800000001"
     If m("phone") = "" Then m("phone") = "010-0000-0000"
     ShowDraft m, False, "[테스트] "
     MsgBox "예시 데이터로 초안을 띄웠습니다. (보내지 말고 닫으세요)" & vbLf & vbLf & _
@@ -171,14 +170,13 @@ Private Sub CreateDraft(ByVal src As Object, ByVal isAuto As Boolean)
         Exit Sub
     End If
 
-    ' 원본 양식에 없는 값: Work order / MR 번호 / 받는 엔지니어 휴대폰
+    ' 원본 양식에 없는 값: Work order / 받는 엔지니어 휴대폰
     m("wo") = FindWO(src.Subject & vbLf & src.Body)
     m("senderEmail") = SenderAddress(src)
     If m("engineerEmail") = "" Then m("engineerEmail") = m("senderEmail")
     If CFG_ASK_NUMBERS Then
         head = "[" & m("hospital") & "] " & m("engineer") & " / 부품 " & m("rows").Count & "건" & vbLf & vbLf
         If m("wo") = "" Then m("wo") = Trim(InputBox(head & "Work order 번호를 입력하세요." & vbLf & "(비워 두면 " & PH_WO & " 만 넣음)", APP_TITLE))
-        m("caseNo") = Trim(InputBox(head & "MR 번호 (본문 첫 줄·제목 끝 번호)를 입력하세요." & vbLf & "(비워 두면 비워 둠)", APP_TITLE))
         If m("phone") = "" Then
             ans = Trim(InputBox(head & m("engineer") & " 님의 휴대폰 번호를 입력하세요." & vbLf & "(입력한 번호는 다음부터 자동으로 씁니다)", APP_TITLE))
             If ans <> "" Then

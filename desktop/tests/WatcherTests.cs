@@ -113,7 +113,7 @@ namespace DnRequest.Tests
                 Eq(0, o.App.Drafts.Count, "아니요 → 켜기 전 메일은 변환하지 않음");
                 Eq("", before.Categories, "켜기 전 메일은 표시하지 않음");
 
-                o.Answers.Enqueue(new AskAnswer { Wo = "WO-12345678", CaseNo = "800000123" });
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-12345678" });
                 var mail = Request(o);
                 o.Tick();
                 Eq(1, o.App.Drafts.Count, "초안 수");
@@ -121,7 +121,7 @@ namespace DnRequest.Tests
                 Seq(new[] { "ups-team@example.com", "Lastname, Firstname" }, d.To, "받는 사람");
                 Seq(new[] { "Hong, Gildong", "scm-dl@example.com" }, d.Cc, "참조 ({engineerEmail} = 엔지니어 목록의 메일)");
                 Eq(Subject, d.Subject, "제목 = 받은 메일 제목");
-                Check(d.HTMLBody.Contains(">WO-12345678<o:p>") && d.HTMLBody.Contains(">MR 800000123<o:p>"), "표의 Work order, 표 위 MR 번호");
+                Check(d.HTMLBody.Contains(">WO-12345678<o:p>") && !d.HTMLBody.Contains(">MR <o:p>") && !d.HTMLBody.Contains(">MR<o:p></o:p></span></p><table"), "표의 Work order, MR 번호 줄 없음");
                 Check(d.Displayed && d.Recipients.Resolved && d.GetInspector.Activated == 1, "창을 띄우고 받는 사람 확인, 앞으로 가져옴");
                 Eq(0, d.Saved, "초안은 저장하거나 보내지 않음");
                 Check(d.HTMLBody.Contains("<table") && d.HTMLBody.Contains("453530335876") && d.HTMLBody.Contains("명일 NDAM")
@@ -346,7 +346,7 @@ namespace DnRequest.Tests
             Case("목록에 없는 엔지니어: 휴대폰을 한 번 묻고 저장, 다음부터는 묻지 않음", () =>
             {
                 var o = Started();
-                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", CaseNo = "1", Phone = "01012345678" });
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", Phone = "01012345678" });
                 Request(o, rows: WithEngineer("김철수"), edit: m => m.Sender = new FakeAddressEntry { Smtp = "cheolsu.kim@example.com" });
                 o.Tick();
                 Check(o.Asked[0].AskPhone, "휴대폰을 물음");
@@ -516,12 +516,12 @@ namespace DnRequest.Tests
                     x.Conversion.Cc = "{senderEmail}; Svc.Desk (Team) <svc@example.com>";
                 });
                 var o = Started(s);
-                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "" });
+                o.Answers.Enqueue(new AskAnswer { Wo = "1" });
                 Request(o, "RE: 회신 아님 / 그냥 제목", edit: m => m.Sender = new FakeAddressEntry { Smtp = "x@example.com" });
                 Request(o, "FW: " + Subject, edit: m => m.Sender = new FakeAddressEntry { Smtp = "x@example.com" });
                 o.Tick();
                 Eq(0, o.App.Drafts.Count, "회신·전달은 자동 변환 안 함");
-                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "" });
+                o.Answers.Enqueue(new AskAnswer { Wo = "1" });
                 Request(o, edit: m => m.Sender = new FakeAddressEntry { Smtp = "gildong.hong@example.com" });
                 o.Tick();
                 var a = o.Asked.Last();
@@ -542,7 +542,7 @@ namespace DnRequest.Tests
             Case("기본으로 저장: 보낸 사람 주소는 {senderEmail} 로 되돌림", () =>
             {
                 var o = Started(Settings(x => x.Conversion.Cc = "{senderEmail}; svc@example.com"));
-                o.Answers.Enqueue(new AskAnswer { Wo = "1", CaseNo = "2", To = "scm@example.com", Cc = "hong@example.com; svc@example.com; new@example.com", SaveAsDefault = true });
+                o.Answers.Enqueue(new AskAnswer { Wo = "1", To = "scm@example.com", Cc = "hong@example.com; svc@example.com; new@example.com", SaveAsDefault = true });
                 Request(o, edit: m => m.Sender = new FakeAddressEntry { Smtp = "Hong@example.com" });
                 o.Tick();
                 Seq(new[] { "scm@example.com / {senderEmail}; svc@example.com; new@example.com" }, o.SavedDefaults, "저장한 기본값");
@@ -658,7 +658,7 @@ namespace DnRequest.Tests
             Case("받는 사람·참조: 기본값을 넣어 묻고, 고친 주소로 초안을 띄우고 주소록에 기록", () =>
             {
                 var o = Started();
-                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", CaseNo = "1", To = "ups-team@example.com; new-ups@example.com;", Cc = "Hong, Gildong; scm-dl@example.com; Park, Younghee" });
+                o.Answers.Enqueue(new AskAnswer { Wo = "WO-1", To = "ups-team@example.com; new-ups@example.com;", Cc = "Hong, Gildong; scm-dl@example.com; Park, Younghee" });
                 Request(o);
                 o.Tick();
                 var a = o.Asked[0];

@@ -55,7 +55,7 @@ Public Const CFG_NORMALIZE_LOCATION As Boolean = True
 ' DN 표와 Order 표를 나눠서 표시
 Public Const CFG_SPLIT_TABLES As Boolean = False
 
-' 원본에 없는 Work order / MR 번호 / 휴대폰을 창을 띄워 물어볼지 (False: 묻지 않고 비워 둠, Work order 는 WO- 만)
+' 원본에 없는 Work order / 휴대폰을 창을 띄워 물어볼지 (False: 묻지 않고 비워 둠, Work order 는 WO- 만)
 Public Const CFG_ASK_NUMBERS As Boolean = True
 
 ' RE: / FW: 로 시작하는 회신·전달 메일은 자동 변환하지 않음

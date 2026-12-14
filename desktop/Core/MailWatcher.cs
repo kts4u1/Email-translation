@@ -21,7 +21,7 @@ namespace DnRequest
     /// <summary>입력 창의 답 (null = 건너뛰기)</summary>
     public sealed class AskAnswer
     {
-        public string Wo = "", CaseNo = "", Phone = "";
+        public string Wo = "", Phone = "";
         /// <summary>받는 사람·참조 (null: 설정의 기본값 그대로)</summary>
         public string To, Cc;
         /// <summary>이 받는 사람·참조를 다음부터 처음에 넣을 기본값으로 저장</summary>
@@ -564,7 +564,6 @@ namespace DnRequest
                     return false;
                 }
                 model.Wo = answer.Wo ?? "";
-                model.CaseNo = answer.CaseNo ?? "";
                 string phone = Converter.FormatPhone(answer.Phone);
                 if (phone.Length > 0 && Converter.FormatPhone(model.Phone).Length == 0)
                 {
@@ -768,7 +767,6 @@ namespace DnRequest
                 });
                 var model = Converter.CreateRequest(Converter.ParseEmail("", text, "MR / CM / 한빛대병원 / DN 1개 / Part Order 1개"), s.Conversion);
                 model.Wo = "WO-10000001";
-                model.CaseNo = "800000001";
                 if (model.Phone.Length == 0) model.Phone = "010-0000-0000";
                 ShowDraft(model, s, "[테스트] ", null, null);
                 var r = Converter.RenderEmail(model, s.Conversion, placeholders: true);

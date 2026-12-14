@@ -229,7 +229,7 @@ function requestMail(o, props) {
 }
 
 test('요청 메일이 오면 DN Request 초안을 띄운다 (보내지는 않음)', () => {
-  const o = macro({}, { inputs: ['10000001', '800000001'] });
+  const o = macro({}, { inputs: ['10000001'] });
   const src = requestMail(o);
   o.newMail(src);
   assert.equal(o.drafts.length, 1);
@@ -243,7 +243,7 @@ test('요청 메일이 오면 DN Request 초안을 띄운다 (보내지는 않�
 
   // 본문: converter.js 결과와 같은 표가 서명 위에 들어감
   const js = C.createRequest(C.parseEmail({ html: S.requestHtml, subject: S.subject }), SETTINGS);
-  const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '800000001' }), SETTINGS);
+  const out = C.renderEmail(Object.assign(js, { wo: '10000001', caseNo: '' }), SETTINGS);
   assert.ok(d.HTMLBody.startsWith('<html><head><style>p{margin:0}</style></head><body lang=KO link="#0563C1">' + out.html + '<br><div class=WordSection1>'));
   assert.ok(d.HTMLBody.includes('-- 서명 --'));
   assert.ok(!d.HTMLBody.includes('____'));
@@ -254,14 +254,14 @@ test('요청 메일이 오면 DN Request 초안을 띄운다 (보내지는 않�
   o.newMail(src);
   assert.equal(o.drafts.length, 1);
 
-  // 물어본 것: WO, MR 번호 (연락처는 엔지니어 목록에 있음)
-  assert.equal(o.prompts.length, 2);
+  // 물어본 것: WO 만 (MR 번호는 묻지 않음, 연락처는 엔지니어 목록에 있음)
+  assert.equal(o.prompts.length, 1);
   assert.match(o.prompts[0], /^\[한빛대병원\] 홍길동 \/ 부품 2건\n\nWork order/);
-  assert.match(o.prompts[1], /MR 번호/);
+  assert.ok(!o.prompts.some((p) => /MR 번호/.test(p)), 'MR 번호는 묻지 않음');
 });
 
 test('Node 에는 htmlfile 이 없으므로 텍스트 본문으로 대신 읽는다 (HTML 을 못 읽을 때의 대체 경로)', () => {
-  const o = macro({}, { inputs: ['WO10000001', '800000001'] });
+  const o = macro({}, { inputs: ['WO10000001'] });
   o.newMail(requestMail(o, { HTMLBody: S.requestHtml }));
   assert.equal(o.drafts.length, 1);
   assert.match(o.drafts[0].HTMLBody, /명일 NDAM/);
@@ -269,26 +269,26 @@ test('Node 에는 htmlfile 이 없으므로 텍스트 본문으로 대신 읽는
   assert.throws(() => o.call('AddHtmlRows', VBA.list([]), S.requestHtml), (e) => e.number === 429);
 });
 
-test('제목·본문에 WO 번호가 있으면 묻지 않고, MR 번호를 비우면 MR 줄을 넣지 않는다', () => {
-  const o = macro({ CFG_SUBJECT: '[DN Request] {wo} + {hospital} + {caseNo}' }, { inputs: [''] });
+test('제목·본문에 WO 번호가 있으면 묻지 않는다 (MR 번호는 묻지 않고 MR 줄도 넣지 않음)', () => {
+  const o = macro({ CFG_SUBJECT: '[DN Request] {wo} + {hospital} + {caseNo}' });
   o.newMail(requestMail(o, { Body: TAB_TEXT + '\r\n요청사항\tWO 10000002 건' }));
   const d = o.drafts[0];
-  assert.equal(o.prompts.length, 1, 'MR 번호만 물어봄');
+  assert.equal(o.prompts.length, 0, '아무것도 묻지 않음');
   assert.equal(d.Subject, '[DN Request] WO-10000002 + 한빛대병원 +');
   assert.ok(d.HTMLBody.includes('감사합니다.<o:p></o:p></span></p><table') && !d.HTMLBody.includes('FFFF00'), 'MR 줄 없음');
   assert.ok(d.HTMLBody.includes('>WO-10000002<o:p>'));
 });
 
 test('목록에 없는 엔지니어: 휴대폰을 물어보고 기억해서 다음부터 자동으로 쓴다', () => {
-  const o = macro({ CFG_ENGINEERS: '' }, { inputs: ['WO-1', '1', '01012345678', 'WO-2', '2'] });
+  const o = macro({ CFG_ENGINEERS: '' }, { inputs: ['WO-1', '01012345678', 'WO-2'] });
   o.newMail(requestMail(o, { exchangeAddress: '' , SenderEmailAddress: 'gildong.hong@example.com' }));
-  assert.equal(o.prompts.length, 3);
-  assert.match(o.prompts[2], /홍길동 님의 휴대폰/);
+  assert.equal(o.prompts.length, 2);
+  assert.match(o.prompts[1], /홍길동 님의 휴대폰/);
   assert.ok(o.drafts[0].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[0].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], '참조: 요청 메일을 보낸 사람');
 
   o.newMail(requestMail(o));
-  assert.equal(o.prompts.length, 5, '두 번째 메일은 휴대폰을 묻지 않음');
+  assert.equal(o.prompts.length, 3, '두 번째 메일은 휴대폰을 묻지 않음');
   assert.ok(o.drafts[1].HTMLBody.includes('>010-1234-5678<o:p></o:p></span></p></td>'));
   assert.deepEqual(o.drafts[1].cc, ['gildong.hong@example.com', 'scm-dl@example.com'], 'Exchange 사용자 주소');
 });
@@ -326,7 +326,7 @@ test('여러 통이 한꺼번에 와도 각각 초안을 띄우고, 없는 메�
 });
 
 test('처리 중 오류가 나도 Outlook 으로 오류를 넘기지 않는다', () => {
-  const o = macro({}, { inputs: ['1', '2'] });
+  const o = macro({}, { inputs: ['1'] });
   o.app.CreateItem = () => { throw new VBA.VbaError(-2147467259, '창을 열 수 없음'); };
   o.newMail(requestMail(o));
   assert.deepEqual(o.vm.debugLog, ['DN Request 자동 변환: 창을 열 수 없음']);
@@ -349,7 +349,7 @@ test('보내기 전 확인: 표의 Work order 가 비어 있으면(WO- 만) 한 
   assert.equal(o.send(new Outlook.MailItem({ Subject: '[DN Request] WO- + 한빛대병원 + 800000001' })), true, 'Work order 없음');
   assert.equal(o.messages.length, 5);
 
-  const filled = macro({}, { inputs: ['1', '2'] });
+  const filled = macro({}, { inputs: ['1'] });
   filled.newMail(requestMail(filled));
   assert.equal(filled.send(filled.drafts[0]), false);
   assert.equal(filled.messages.length, 0, '번호가 다 있으면 묻지 않음');
@@ -412,7 +412,7 @@ test('ThisOutlookSession 코드는 매크로의 Public 프로시저만 부른다
 
 test('기본 설정: 제목은 받은 메일 제목, 참조는 보낸 사람, "표시 이름 <주소>" 는 주소로 넣는다', () => {
   const o = macro({ CFG_TO: 'SCM Team <scm-team@example.com>', CFG_CC: '{senderEmail}; Svc.Desk (Team) <svc@example.com>', CFG_ENGINEERS: '홍길동|01000000000|Hong, Gildong' },
-    { inputs: ['10000001', ''] });
+    { inputs: ['10000001'] });
   o.newMail(requestMail(o, { Subject: 'FW: ' + S.subject, exchangeAddress: 'gildong.hong@example.com' }));
   assert.equal(o.drafts.length, 0, '전달 메일은 자동 변환 안 함');
   o.newMail(requestMail(o, { exchangeAddress: 'gildong.hong@example.com' }));

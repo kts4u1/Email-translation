@@ -136,7 +136,7 @@
     </div>
     <div class="grid2">
       <div><label for="f_wo" class="req">Work order</label><input type="text" id="f_wo" data-k="wo" placeholder="WO-12345678 또는 숫자만"></div>
-      <div><label for="f_caseNo" class="req">MR 번호 (본문 첫 줄 · 제목 끝)</label><input type="text" id="f_caseNo" data-k="caseNo" placeholder="예: 800000001"></div>
+      <div><label for="f_caseNo">MR 번호 (선택 · 넣으면 표 위에 한 줄)</label><input type="text" id="f_caseNo" data-k="caseNo" placeholder="비워 두어도 됩니다"></div>
       <div><label for="f_hospital">병원명 (제목용)</label><input type="text" id="f_hospital" data-k="hospital"></div>
       <div><label for="f_modality">모달리티</label><input type="text" id="f_modality" data-k="modality"></div>
       <div><label for="f_engineer">받는사람 (Engineer)</label><input type="text" id="f_engineer" data-k="engineer"></div>
@@ -328,7 +328,7 @@
     state.html = S.requestHtml;
     src.value = C.htmlToRows(S.requestHtml).map((r) => r.join('\t')).join('\n');
     reparse(true);
-    toast('예시(가상의 값)를 불러왔습니다. Work order·MR 번호·연락처를 입력해 보세요.');
+    toast('예시(가상의 값)를 불러왔습니다. Work order·연락처를 입력해 보세요.');
   });
   $('btnClear').addEventListener('click', () => {
     $('srcSubject').value = '';

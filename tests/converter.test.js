@@ -72,11 +72,11 @@ test('고객 연락처를 받는사람 연락처로 쓰지 않는다', () => {
   assert.ok(out.warnings.some((w) => w.level === 'error' && w.msg.includes('연락처')));
 });
 
-test('원본에 없는 값(Work order, MR 번호, 수신자)은 경고로 알려준다', () => {
+test('원본에 없는 값(Work order, 수신자)은 경고로 알려준다. MR 번호는 선택이라 경고하지 않음', () => {
   const { out } = convertSample({ wo: '', caseNo: '' });
   const msgs = out.warnings.map((w) => w.level + ':' + w.msg).join('\n');
   assert.match(msgs, /error:Work order/);
-  assert.match(msgs, /warn:MR 번호/);
+  assert.doesNotMatch(msgs, /MR 번호/);
   const noTo = C.renderEmail(convertSample().model, {});
   assert.ok(noTo.warnings.some((w) => w.msg.includes('받는 사람')));
 });

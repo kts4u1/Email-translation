@@ -41,7 +41,19 @@ namespace DnRequest
         {
             string dir = PickFolder();
             settingsPath = Path.Combine(dir, AppSettings.FileName);
-            logPath = Path.Combine(dir, "DNRequest.log");
+            // 기록은 실행 파일 옆(바탕화면 등)이 아니라 숨김 폴더 %LOCALAPPDATA%\DNRequestAuto 에 남김
+            string logDir = LogFiles.Folder(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), dir);
+            logPath = Path.Combine(logDir, LogFiles.Name);
+            int movedLogs = 0;
+            string moveProblem = "";
+            try
+            {
+                movedLogs = LogFiles.MoveOld(dir, logDir);
+            }
+            catch (Exception e)
+            {
+                moveProblem = e.Message;
+            }
             bool created = false;
             if (!File.Exists(settingsPath))
             {
@@ -49,6 +61,8 @@ namespace DnRequest
                 created = true;
             }
             LogHook = Log;
+            if (movedLogs > 0) Log("예전 기록 파일을 " + dir + " 에서 이곳으로 옮김");
+            if (moveProblem.Length > 0) Log("예전 기록 파일을 옮기지 못함 (" + dir + "): " + moveProblem);
             ReloadSettings(true);
 
             iconOn = MakeIcon(Color.FromArgb(0x20, 0x38, 0x64));
@@ -86,7 +100,7 @@ namespace DnRequest
             timer.Interval = 1500; // 첫 확인은 바로
             timer.Start();
 
-            Log("시작 (설정 파일: " + settingsPath + ")");
+            Log("시작 (설정 파일: " + settingsPath + ", 기록 파일: " + logPath + ")");
             if (created)
             {
                 tray.ShowBalloonTip(10000, Title, "설정 파일(DNRequest.ini)을 만들었습니다.\n받는 사람(To)과 엔지니어 목록을 입력하고 저장하세요.", ToolTipIcon.Info);

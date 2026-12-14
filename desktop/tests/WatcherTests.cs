@@ -590,6 +590,39 @@ namespace DnRequest.Tests
                 Eq(2, o.Asked.Count, "초안을 보내면 다음 메일 (원본 메일 창이 열려 있어도)");
             });
 
+            Case("기록 파일: 숨김 폴더(%LOCALAPPDATA%\\DNRequestAuto)에 두고, 실행 파일 옆에 남은 예전 기록은 옮김", () =>
+            {
+                string root = Path.Combine(Path.GetTempPath(), "dnreq-log-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    string desktop = Path.Combine(root, "Desktop", "DNRequestAuto");
+                    string local = Path.Combine(root, "AppData", "Local");
+                    Directory.CreateDirectory(desktop);
+                    string dir = LogFiles.Folder(local, desktop);
+                    Eq(Path.Combine(local, "DNRequestAuto"), dir, "기록 폴더");
+                    Check(Directory.Exists(dir), "폴더를 만듦");
+                    Eq(desktop, LogFiles.Folder("", desktop), "LOCALAPPDATA 를 모르면 실행 파일 옆");
+
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log"), "예전 기록\r\n", new UTF8Encoding(true));
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log.old"), "더 예전 기록\r\n", new UTF8Encoding(true));
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.ini"), "[Mail]\r\n");
+                    Eq(2, LogFiles.MoveOld(desktop, dir), "두 파일을 옮김");
+                    Check(!File.Exists(Path.Combine(desktop, "DNRequest.log")) && !File.Exists(Path.Combine(desktop, "DNRequest.log.old")), "실행 파일 옆에는 기록이 남지 않음");
+                    Check(File.Exists(Path.Combine(desktop, "DNRequest.ini")), "설정 파일은 그대로");
+                    Eq("예전 기록\r\n", File.ReadAllText(Path.Combine(dir, "DNRequest.log")), "옮긴 기록");
+                    Eq(0, LogFiles.MoveOld(desktop, dir), "다시 옮길 것 없음");
+
+                    File.WriteAllText(Path.Combine(desktop, "DNRequest.log"), "또 남은 기록\r\n", new UTF8Encoding(true));
+                    Eq(1, LogFiles.MoveOld(desktop, dir), "새 위치에 기록이 있어도 옮김");
+                    Eq("또 남은 기록\r\n예전 기록\r\n", File.ReadAllText(Path.Combine(dir, "DNRequest.log")), "예전 기록을 앞에 붙임");
+                    Eq(0, LogFiles.MoveOld(dir, dir), "같은 폴더면 아무것도 안 함");
+                }
+                finally
+                {
+                    try { Directory.Delete(root, true); } catch (Exception) { }
+                }
+            });
+
             Case("설정 파일: WaitForDraft", () =>
             {
                 Check(AppSettings.Parse(AppSettings.DefaultText).WaitForDraft, "기본값 true");

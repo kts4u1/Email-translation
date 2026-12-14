@@ -162,7 +162,10 @@ DNRequestAuto.exe 실행 → (켜 둔 동안) 요청 메일 도착 → Work orde
 
 - 입력 창을 비워 두면 초안의 Work order 는 `WO-` 만 넣고, 연락처는 비워 둡니다. MR 번호는 묻지 않고 표 위 `MR 번호` 줄도 넣지 않습니다.
   초안의 표에서 `WO-` 뒤에 번호를 이어서 적으면 됩니다. 제목·본문에 `WO-…` 번호가 있으면 입력 창에 미리 채웁니다.
-- 실행 파일 폴더에 쓸 수 없으면 설정·기록 파일은 `%APPDATA%\DNRequestAuto` 에 둡니다.
+- **기록 파일(`DNRequest.log`)** 은 실행 파일 옆이 아니라 숨김 폴더 `%LOCALAPPDATA%\DNRequestAuto`
+  (예: `C:\Users\사용자\AppData\Local\DNRequestAuto`)에 남습니다. 아이콘 메뉴의 **기록 보기**로 엽니다.
+  예전 버전이 실행 파일 옆(바탕화면 등)에 남긴 기록은 처음 켤 때 이곳으로 옮깁니다.
+- 설정 파일(`DNRequest.ini`)은 실행 파일 옆에 둡니다. 실행 파일 폴더에 쓸 수 없으면 `%APPDATA%\DNRequestAuto` 에 둡니다.
 
 ### 동작 규칙
 

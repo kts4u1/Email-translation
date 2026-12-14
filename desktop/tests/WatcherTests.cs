@@ -173,6 +173,24 @@ namespace DnRequest.Tests
                 Eq(3, o.App.Drafts.Count, "켠 뒤 받은 메일은 평소대로");
             });
 
+            Case("받은 편지함 Items 가 나중에 온 메일을 반영하지 않아도, 확인할 때마다 새로 가져와 놓치지 않음", () =>
+            {
+                var o = new FakeOutlook(Settings());
+                o.App.Session.Inbox.SnapshotItems = true;
+                for (int i = 0; i < 3; i++) o.Receive("다른 메일 " + i, "", minutesAgo: 60 + i);
+                o.Tick();
+                o.Tick();
+                Eq(0, o.App.Drafts.Count, "아직 없음");
+                o.Answers.Enqueue(new AskAnswer());
+                Request(o);
+                o.Tick();
+                Eq(1, o.App.Drafts.Count, "켠 뒤 받은 요청 메일 변환");
+                Check(o.Logs.Contains(@"새 메일 1개: me@example.com\받은 편지함 (4개)"), "새 메일 기록\n" + string.Join("\n", o.Logs));
+                Check(o.App.Session.Inbox.ItemsCalls >= 3, "확인할 때마다 Items 를 새로 가져옴");
+                Eq(@"me@example.com\받은 편지함 4개", o.Watcher.LastSummary, "상태 표시용 요약");
+                Eq(o.Now, o.Watcher.LastChecked, "마지막 확인 시각");
+            });
+
             Case("AskEarlierMails = false 이면 켜기 전 메일은 묻지 않음", () =>
             {
                 var o = new FakeOutlook(Settings(s => s.AskEarlierMails = false));

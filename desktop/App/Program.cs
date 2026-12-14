@@ -36,6 +36,9 @@ namespace DnRequest
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                // 예상하지 못한 오류로 프로그램이 멈추지 않게 기록만 하고 계속 실행
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (s, e) => TrayApp.LogHook?.Invoke("처리하지 못한 오류: " + e.Exception);
                 Application.Run(new TrayApp());
                 GC.KeepAlive(mutex);
             }

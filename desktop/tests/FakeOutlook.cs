@@ -81,16 +81,37 @@ namespace DnRequest.Tests
 
     public sealed class FakeFolder
     {
-        public readonly FakeItems Items;
+        private readonly FakeFolder same;
+        private readonly FakeItems live;
         public string EntryID = "", FolderPath = "";
+        /// <summary>
+        /// Items 가 가져온 때의 목록만 보여 줌 (나중에 온 메일이 반영되지 않는 Items).
+        /// 이런 경우에도 새 메일을 놓치지 않는지 확인한다
+        /// </summary>
+        public bool SnapshotItems;
+        public int ItemsCalls;
 
-        public FakeFolder() => Items = new FakeItems();
+        public FakeFolder() => live = new FakeItems();
 
+        /// <summary>같은 폴더의 다른 ID 표기</summary>
         public FakeFolder(FakeFolder same, string entryId)
         {
-            Items = same.Items;
+            this.same = same;
             EntryID = entryId;
             FolderPath = same.FolderPath;
+        }
+
+        /// <summary>실제 폴더 내용 (테스트에서 메일을 넣는 곳)</summary>
+        public FakeItems Live => same != null ? same.Live : live;
+
+        public FakeItems Items
+        {
+            get
+            {
+                if (same != null) return same.Items;
+                ItemsCalls++;
+                return SnapshotItems ? live.Copy() : live;
+            }
         }
     }
 
@@ -125,6 +146,13 @@ namespace DnRequest.Tests
             view = All.OrderByDescending(m => m.ReceivedTime).ToList();
             pos = 0;
             return GetNext();
+        }
+
+        public FakeItems Copy()
+        {
+            var c = new FakeItems { Fail = Fail };
+            c.All.AddRange(All);
+            return c;
         }
 
         public FakeMail GetNext()
@@ -286,7 +314,7 @@ namespace DnRequest.Tests
             Settings.Conversion.Cc = cc;
         }
 
-        public FakeItems Inbox => App.Session.Inbox.Items;
+        public FakeItems Inbox => App.Session.Inbox.Live;
 
         public object GetApplication() => Running ? App : null;
 
@@ -309,7 +337,7 @@ namespace DnRequest.Tests
         {
             var inbox = new FakeFolder { EntryID = "inbox-" + name, FolderPath = @"\\" + name + @"\Inbox" };
             App.Session.Accounts.List.Add(new FakeAccount { DisplayName = name, DeliveryStore = new FakeStore { Inbox = inbox } });
-            return inbox.Items;
+            return inbox.Live;
         }
 
         /// <summary>받은 편지함에 메일이 들어옴 (기본: 지금 받음)</summary>

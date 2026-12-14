@@ -15,6 +15,8 @@ namespace DnRequest
     internal sealed class TrayApp : ApplicationContext, IUserInterface, IOutlookConnector, ISettingsStore
     {
         public const string Title = "DN Request 자동 변환";
+        /// <summary>처리하지 못한 오류를 기록하는 곳 (Program 에서 씀)</summary>
+        public static Action<string> LogHook;
 
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -43,6 +45,7 @@ namespace DnRequest
                 AppSettings.WriteText(settingsPath, AppSettings.DefaultText);
                 created = true;
             }
+            LogHook = Log;
             ReloadSettings(true);
 
             iconOn = MakeIcon(Color.FromArgb(0x20, 0x38, 0x64));
@@ -192,6 +195,8 @@ namespace DnRequest
         private void ShowStatusBalloon()
         {
             string msg = statusItem.Text + "\n이번 실행에서 띄운 초안: " + watcher.Converted + "건";
+            if (watcher.LastChecked != null)
+                msg += "\n마지막 확인: " + watcher.LastChecked.Value.ToString("HH:mm:ss") + " (" + watcher.LastSummary + ")";
             if (current.StopAt != null) msg += "\n종료 예정: " + current.StopAt.Value.ToString(@"hh\:mm");
             tray.ShowBalloonTip(5000, Title, msg, ToolTipIcon.Info);
         }

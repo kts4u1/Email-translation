@@ -81,7 +81,7 @@ namespace DnRequest
         /// <summary>확인하는 받은 편지함 하나 (계정마다)</summary>
         private sealed class Inbox
         {
-            public dynamic Items;
+            public dynamic Folder;
             public string Name = "";
             public int LastCount = -1;
             public string LastTopId;
@@ -103,6 +103,9 @@ namespace DnRequest
         public bool Paused { get; private set; }
         public string LastError { get; private set; } = "";
         public int Converted { get; private set; }
+        /// <summary>마지막으로 받은 편지함을 확인한 시각과 메일 수 (상태 표시용)</summary>
+        public DateTime? LastChecked { get; private set; }
+        public string LastSummary { get; private set; } = "";
         /// <summary>이 시각 이후에 받은 메일만 자동 변환 (켠 시각 / 다시 시작한 시각)</summary>
         public DateTime WatchingSince => watchingSince;
 
@@ -158,19 +161,35 @@ namespace DnRequest
                 }
 
                 var fresh = new List<KeyValuePair<string, dynamic>>();
+                var summary = new List<string>();
                 foreach (var box in inboxes)
                 {
-                    int count = (int)box.Items.Count;
-                    string top = TopId(box.Items);
-                    if (count == box.LastCount && top == box.LastTopId) continue;
-                    foreach (var entry in Recent(box.Items, Since(s)))
+                    // 확인할 때마다 Items 를 새로 가져온다. 처음 가져온 Items 를 계속 쓰면
+                    // 나중에 온 메일이 개수·순서에 반영되지 않는 경우가 있어 새 메일을 놓친다.
+                    dynamic items = SortedItems(box.Folder);
+                    try
                     {
-                        if (seen.Add(entry.Key)) fresh.Add(entry);
+                        int count = (int)items.Count;
+                        summary.Add(box.Name + " " + count + "개");
+                        string top = TopId(items);
+                        if (count == box.LastCount && top == box.LastTopId) continue;
+                        if (box.LastCount >= 0 && count > box.LastCount)
+                            log("새 메일 " + (count - box.LastCount) + "개: " + box.Name + " (" + count + "개)");
+                        foreach (var entry in Recent(items, Since(s)))
+                        {
+                            if (seen.Add(entry.Key)) fresh.Add(entry);
+                        }
+                        box.LastCount = count;
+                        box.LastTopId = top;
                     }
-                    box.LastCount = count;
-                    box.LastTopId = top;
+                    finally
+                    {
+                        Release(items);
+                    }
                 }
                 foreach (var entry in fresh) Handle(entry.Key, entry.Value, s);
+                LastChecked = now();
+                LastSummary = string.Join(", ", summary);
                 LastError = "";
                 return State = WatchState.Running;
             }
@@ -240,17 +259,25 @@ namespace DnRequest
             var earlier = new List<KeyValuePair<string, dynamic>>();
             foreach (var box in inboxes)
             {
-                foreach (var entry in Recent(box.Items, now().AddHours(-s.MaxAgeHours)))
+                dynamic items = SortedItems(box.Folder);
+                try
                 {
-                    try
+                    foreach (var entry in Recent(items, now().AddHours(-s.MaxAgeHours)))
                     {
-                        if ((DateTime)entry.Value.ReceivedTime >= until) continue; // 켠 뒤에 받은 메일은 평소대로
-                        if (SkipReason(entry.Value, s, false) == null) earlier.Add(entry);
+                        try
+                        {
+                            if ((DateTime)entry.Value.ReceivedTime >= until) continue; // 켠 뒤에 받은 메일은 평소대로
+                            if (SkipReason(entry.Value, s, false) == null) earlier.Add(entry);
+                        }
+                        catch (Exception)
+                        {
+                            // 읽지 못한 항목은 묻지 않음
+                        }
                     }
-                    catch (Exception)
-                    {
-                        // 읽지 못한 항목은 묻지 않음
-                    }
+                }
+                finally
+                {
+                    Release(items);
                 }
             }
             if (earlier.Count == 0) return;
@@ -292,7 +319,8 @@ namespace DnRequest
             }
             app = a;
             inboxes = OpenInboxes();
-            log("Outlook 연결됨 - 확인하는 받은 편지함: " + string.Join(", ", inboxes.Select(b => b.Name)));
+            log("Outlook 연결됨 - 확인하는 받은 편지함: " + string.Join(", ", inboxes.Select(b => b.Name + " (" + b.LastCount + "개)")));
+            foreach (var box in inboxes) box.LastCount = -1;
             return true;
         }
 
@@ -322,8 +350,16 @@ namespace DnRequest
                 string id = (string)folder.EntryID;
                 if (ids.Any(x => Same(x, id))) return;
                 ids.Add(id);
-                dynamic items = folder.Items;
-                items.Sort("[ReceivedTime]", true); // 최근 메일부터
+                int count;
+                dynamic items = SortedItems(folder);
+                try
+                {
+                    count = (int)items.Count;
+                }
+                finally
+                {
+                    Release(items);
+                }
                 string path = "";
                 try
                 {
@@ -333,7 +369,7 @@ namespace DnRequest
                 {
                     // 이름은 기록에만 씀
                 }
-                list.Add(new Inbox { Items = items, Name = (path.Length > 0 ? path : "받은 편지함") + " (" + (int)items.Count + "개)" });
+                list.Add(new Inbox { Folder = folder, Name = path.Length > 0 ? path : "받은 편지함", LastCount = count });
             }
 
             // 열지 못한 받은 편지함은 하나라도 열렸을 때만 기록 (하나도 못 열면 Outlook 오류로 한 번만 기록)
@@ -381,7 +417,7 @@ namespace DnRequest
         {
             if (inboxes != null)
             {
-                foreach (var box in inboxes) Release(box.Items);
+                foreach (var box in inboxes) Release(box.Folder);
             }
             inboxes = null;
             app = null;
@@ -396,6 +432,14 @@ namespace DnRequest
                 box.LastCount = -1;
                 box.LastTopId = null;
             }
+        }
+
+        /// <summary>받은 편지함의 항목, 최근에 받은 것부터</summary>
+        private static dynamic SortedItems(dynamic folder)
+        {
+            dynamic items = folder.Items;
+            items.Sort("[ReceivedTime]", true);
+            return items;
         }
 
         private static string TopId(dynamic items)

@@ -22,6 +22,7 @@ namespace DnRequest
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly ToolStripMenuItem statusItem = new ToolStripMenuItem();
         private readonly ToolStripMenuItem pauseItem = new ToolStripMenuItem();
+        private readonly ToolStripMenuItem nextItem = new ToolStripMenuItem();
         private readonly Timer timer = new Timer();
         private readonly MailWatcher watcher;
         private readonly string settingsPath;
@@ -33,6 +34,7 @@ namespace DnRequest
         private DateTime settingsTime = DateTime.MinValue;
         private WatchState shownState = (WatchState)(-1);
         private string shownProblem = "";
+        private int shownWaiting = -1;
         private bool exiting;
 
         public TrayApp()
@@ -55,7 +57,10 @@ namespace DnRequest
 
             statusItem.Enabled = false;
             pauseItem.Click += (s, e) => TogglePause();
+            nextItem.Click += (s, e) => OpenNext();
+            nextItem.Visible = false;
             menu.Items.Add(statusItem);
+            menu.Items.Add(nextItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pauseItem);
             menu.Items.Add("선택한 메일 변환", null, (s, e) => RunManual(() => watcher.ConvertSelected()));
@@ -149,6 +154,11 @@ namespace DnRequest
         private void RunManual(Action action)
         {
             if (exiting) return;
+            if (watcher.Busy)
+            {
+                tray.ShowBalloonTip(4000, Title, "지금 열려 있는 입력 창을 먼저 끝내 주세요.", ToolTipIcon.Info);
+                return;
+            }
             timer.Stop();
             try
             {
@@ -162,12 +172,23 @@ namespace DnRequest
             }
         }
 
+        // 앞 메일의 초안 창을 닫지 않고 다음 요청 메일을 바로 띄움
+        private void OpenNext()
+        {
+            if (watcher.Waiting == 0) return;
+            RunManual(() => watcher.OpenNextNow());
+        }
+
         private void UpdateStatus(bool force)
         {
             var state = watcher.Paused ? WatchState.Paused : watcher.State;
-            if (!force && state == shownState && connectProblem == shownProblem) return;
+            int waiting = watcher.Waiting;
+            if (!force && state == shownState && connectProblem == shownProblem && waiting == shownWaiting) return;
             shownState = state;
             shownProblem = connectProblem;
+            shownWaiting = waiting;
+            nextItem.Visible = waiting > 0;
+            nextItem.Text = "다음 요청 메일 지금 열기 (기다리는 메일 " + waiting + "개)";
             string text;
             switch (state)
             {
@@ -188,6 +209,7 @@ namespace DnRequest
                     tray.Icon = iconWarn;
                     break;
             }
+            if (waiting > 0) text += " · 기다리는 요청 메일 " + waiting + "개";
             statusItem.Text = "상태: " + text;
             pauseItem.Text = watcher.Paused ? "자동 변환 다시 시작" : "자동 변환 일시 중지";
             string tip = "DN Request: " + text;
@@ -197,6 +219,7 @@ namespace DnRequest
         private void ShowStatusBalloon()
         {
             string msg = statusItem.Text + "\n이번 실행에서 띄운 초안: " + watcher.Converted + "건";
+            if (watcher.WaitingForDraft) msg += "\n열린 초안을 보내거나 닫으면 다음 요청 메일이 뜹니다.";
             if (watcher.LastChecked != null)
                 msg += "\n마지막 확인: " + watcher.LastChecked.Value.ToString("HH:mm:ss") + " (" + watcher.LastSummary + ")";
             if (current.StopAt != null) msg += "\n종료 예정: " + current.StopAt.Value.ToString(@"hh\:mm");
@@ -442,6 +465,13 @@ namespace DnRequest
             {
                 return form.ShowDialog() == DialogResult.OK ? form.Answer : null;
             }
+        }
+
+        public void Notify(string message)
+        {
+            if (exiting) return;
+            tray.ShowBalloonTip(6000, Title, message, ToolTipIcon.Info);
+            UpdateStatus(true);
         }
 
         public void Info(string message)

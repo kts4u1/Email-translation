@@ -10,6 +10,7 @@ namespace DnRequest
     internal sealed class AskForm : Form
     {
         private const int MaxLinks = 8;
+        private const int CheckSeconds = 10;
 
         private readonly TextBox wo = new TextBox();
         private readonly TextBox phone = new TextBox();
@@ -19,6 +20,9 @@ namespace DnRequest
         private readonly CheckBox saveDefault = new CheckBox();
         private readonly List<string> toSuggestions, ccSuggestions;
         private readonly bool askPhone;
+        private readonly DialogKit kit;
+        private readonly Pill waiting;
+        private readonly Timer timer = new Timer();
 
         public AskAnswer Answer { get; private set; }
 
@@ -27,53 +31,48 @@ namespace DnRequest
             askPhone = request.AskPhone;
             toSuggestions = request.ToSuggestions ?? new List<string>();
             ccSuggestions = request.CcSuggestions ?? new List<string>();
-            FormGrid.SetupDialog(this, TrayApp.Title + " - 정보 입력");
-            var grid = new FormGrid(Font, 42);
-            toLinks = LinkPanel(grid.ValueWidth);
-            ccLinks = LinkPanel(grid.ValueWidth);
+            kit = new DialogKit(this, "DN Request - 정보 입력", 40);
 
-            string who = (request.Hospital.Length > 0 ? "[" + request.Hospital + "] " : "") + request.Engineer;
-            grid.Wide(new Label
-            {
-                Text = (request.Manual ? "선택한 메일" : "새 요청 메일") + ": " + who + "\n부품: " + request.Parts,
-                AutoSize = true,
-                Font = new Font("맑은 고딕", 10F, FontStyle.Bold),
-                Margin = new Padding(0, 0, 0, 6),
-            });
-            grid.Wide(grid.Hint("원본 메일에 없는 값입니다. 비워 두면 초안의 Work order 칸에 \"WO-\" 만 넣습니다.", true));
+            // 머리 띠: 병원 / 엔지니어 · 부품, 오른쪽 위에 기다리는 메일 수
+            string title = request.Hospital.Length > 0 ? request.Hospital : request.Engineer.Length > 0 ? request.Engineer : "요청 메일";
+            var sub = new List<string>();
+            if (request.Hospital.Length > 0 && request.Engineer.Length > 0) sub.Add(request.Engineer);
+            if (request.Parts.Length > 0) sub.Add(request.Parts.Replace(" / ", "  ·  "));
+            waiting = kit.Header(request.Manual ? "선택한 메일 변환" : "새 요청 메일", title, string.Join("  ·  ", sub));
+            ShowWaiting(request.Waiting);
+            kit.BeginBody();
 
             wo.Text = request.Wo;
-            grid.Row("Work order", wo);
+            kit.Field("Work order", kit.Input(wo), "원본 메일에 없는 번호입니다. 비워 두면 초안에 \"WO-\" 만 넣습니다.");
             if (askPhone)
-            {
-                grid.Row(request.Engineer + " 휴대폰", phone);
-                grid.Row(null, grid.Hint("입력한 번호는 설정 파일에 저장되어 다음부터 자동으로 씁니다."));
-            }
+                kit.Field(request.Engineer + " 휴대폰", kit.Input(phone), "입력한 번호는 저장되어 다음부터 자동으로 씁니다.");
 
             // 받는 사람·참조: 기본값을 넣어 두고, 주소록(자주 쓴 순서)에서 눌러서 추가
+            kit.Separator();
+            toLinks = LinkPanel();
+            ccLinks = LinkPanel();
             to.Text = request.To ?? "";
             cc.Text = request.Cc ?? "";
-            grid.Row("받는 사람", to, 8);
-            grid.Row(null, toLinks);
-            grid.Row("참조", cc);
-            grid.Row(null, ccLinks);
-            saveDefault.Text = "이 받는 사람·참조를 기본으로 저장";
+            kit.Field("받는 사람", kit.Input(to));
+            kit.Under(toLinks);
+            kit.Field("참조", kit.Input(cc));
+            kit.Under(ccLinks);
+            saveDefault.Text = "이 받는 사람·참조를 다음 메일에도 기본으로 넣기";
             saveDefault.AutoSize = true;
-            saveDefault.Margin = new Padding(0, 4, 0, 2);
-            grid.Row(null, saveDefault);
-            grid.Row(null, grid.Hint("체크하면 다음 메일부터 이 주소가 처음부터 들어갑니다. 주소는 세미콜론(;)으로 구분하고, " +
-                                     "보낸 주소는 자동으로 기억해 칸 아래에 자주 쓴 순서로 나옵니다."));
+            saveDefault.ForeColor = Theme.Label;
+            saveDefault.UseMnemonic = false;
+            kit.Under(saveDefault, kit.Em);
+            kit.Under(kit.Hint("주소는 세미콜론(;)으로 구분합니다. 한 번 보낸 주소는 칸 아래에 자주 쓴 순서로 나옵니다."), kit.Em / 3);
             to.TextChanged += (s, e) => RefreshLinks();
             cc.TextChanged += (s, e) => RefreshLinks();
             RefreshLinks();
 
-            var ok = new Button { Text = "초안 만들기", DialogResult = DialogResult.OK };
-            var skip = new Button { Text = "건너뛰기", DialogResult = DialogResult.Cancel };
-            grid.Wide(grid.Buttons(skip, ok));
+            var ok = kit.Primary("초안 만들기");
+            var skip = kit.Secondary("건너뛰기");
+            ok.DialogResult = DialogResult.OK;
+            skip.DialogResult = DialogResult.Cancel;
+            kit.Footer("Enter  초안 만들기\nEsc  건너뛰기", skip, ok);
 
-            Controls.Add(grid.Panel);
-            AcceptButton = ok;
-            CancelButton = skip;
             ok.Click += (s, e) =>
             {
                 Answer = new AskAnswer
@@ -90,7 +89,36 @@ namespace DnRequest
                 Activate();
                 (askPhone && wo.Text.Length > 0 ? phone : wo).Focus();
             };
+
+            // 입력 창이 떠 있는 동안 새로 온 요청 메일 수를 확인해 머리 띠에 표시
+            if (request.CheckWaiting != null)
+            {
+                timer.Interval = CheckSeconds * 1000;
+                timer.Tick += (s, e) =>
+                {
+                    timer.Stop();
+                    try
+                    {
+                        ShowWaiting(request.CheckWaiting());
+                    }
+                    catch (Exception)
+                    {
+                        // 확인하지 못해도 입력은 계속
+                    }
+                    if (!IsDisposed && Visible) timer.Start();
+                };
+                Shown += (s, e) => timer.Start();
+                FormClosed += (s, e) => timer.Stop();
+            }
         }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) timer.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private void ShowWaiting(int n) => waiting.SetText(n > 0 ? "대기 " + n + "건" : "");
 
         // 두 칸 어디에도 아직 없는 주소만, 자주 쓴 순서로
         private void RefreshLinks()
@@ -101,18 +129,27 @@ namespace DnRequest
             Fill(ccLinks, ccSuggestions.Where(a => !present.Contains(a.ToLowerInvariant())).Take(MaxLinks).ToList(), cc);
         }
 
-        private static void Fill(FlowLayoutPanel panel, List<string> addresses, TextBox target)
+        private void Fill(FlowLayoutPanel panel, List<string> addresses, TextBox target)
         {
             panel.SuspendLayout();
             panel.Controls.Clear();
             if (addresses.Count > 0)
-                panel.Controls.Add(new Label { Text = "자주 쓴 주소:", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 2, 4, 2) });
+            {
+                panel.Controls.Add(new Label
+                {
+                    Text = "자주 쓴 주소",
+                    AutoSize = true,
+                    Font = kit.HintFont,
+                    ForeColor = Theme.Muted,
+                    Margin = new Padding(0, kit.Em / 4, kit.Em / 2, 0),
+                });
+            }
             foreach (string addr in addresses)
             {
-                var link = new LinkLabel { Text = "+ " + addr, AutoSize = true, Margin = new Padding(0, 2, 10, 2), LinkBehavior = LinkBehavior.HoverUnderline };
+                var chip = new Chip("+ " + addr, kit.Em) { Margin = new Padding(0, 0, kit.Em / 3, kit.Em / 4) };
                 string a = addr;
-                link.LinkClicked += (s, e) => Append(target, a);
-                panel.Controls.Add(link);
+                chip.Click += (s, e) => Append(target, a);
+                panel.Controls.Add(chip);
             }
             panel.Visible = addresses.Count > 0;
             panel.ResumeLayout();
@@ -126,15 +163,15 @@ namespace DnRequest
             box.Focus();
         }
 
-        private static FlowLayoutPanel LinkPanel(int width)
+        private FlowLayoutPanel LinkPanel()
         {
             return new FlowLayoutPanel
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = true,
-                MaximumSize = new Size(width, 0),
-                Margin = new Padding(0, 0, 0, 2),
+                MaximumSize = new Size(kit.Width, 0),
+                BackColor = Theme.Body,
             };
         }
     }

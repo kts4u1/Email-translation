@@ -20,6 +20,8 @@ namespace DnRequest
         public int MaxAgeHours = 24;
         /// <summary>켤 때, 켜기 전에 받은 요청 메일(MaxAgeHours 안)을 지금 변환할지 묻기</summary>
         public bool AskEarlierMails = true;
+        /// <summary>요청 메일이 연달아 오면, 앞 메일의 초안 창을 보내거나 닫은 뒤에 다음 입력 창을 띄움</summary>
+        public bool WaitForDraft = true;
         public string MarkCategory = "DN 변환";
         /// <summary>이 시각이 되면 프로그램을 끝냄 (null: 직접 끌 때까지)</summary>
         public TimeSpan? StopAt;
@@ -90,6 +92,9 @@ namespace DnRequest
             "MaxAgeHours = 24",
             "; 켤 때, 켜기 전에 받은 요청 메일(위 시간 안)이 있으면 지금 변환할지 물어봄",
             "AskEarlierMails = true",
+            "; 요청 메일이 연달아 오면 받은 순서대로 하나씩: 앞 메일의 초안 창을 보내거나 닫으면 다음 입력 창이 뜸",
+            "; (false: 초안 창이 열려 있어도 다음 입력 창을 바로 띄움)",
+            "WaitForDraft = true",
             "; 변환한 원본 메일에 붙일 분류 이름 (비워 두면 붙이지 않음)",
             "MarkCategory = DN 변환",
             "; 이 시각이 되면 프로그램을 자동으로 끝냄 (예: 18:30). 비워 두면 직접 끌 때까지 실행",
@@ -181,6 +186,7 @@ namespace DnRequest
                         else if (k == "skipreplies") s.SkipReplies = Bool(s, lineNo, value, true);
                         else if (k == "maxagehours") s.MaxAgeHours = Math.Max(1, Int(s, lineNo, value, 24));
                         else if (k == "askearliermails") s.AskEarlierMails = Bool(s, lineNo, value, true);
+                        else if (k == "waitfordraft") s.WaitForDraft = Bool(s, lineNo, value, true);
                         else if (k == "markcategory") s.MarkCategory = value;
                         else if (k == "stopat") s.StopAt = Time(s, lineNo, value);
                         else Unknown(s, lineNo, key);

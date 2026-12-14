@@ -583,6 +583,8 @@ Private Function CleanDesc(ByVal s As String) As String
     s = OneLine(s)
     s = RxReplace(s, "^[\s,;/|\u2022\u00B7\-\u2013\u2014]+", "")
     s = RxReplace(s, "^\d{1,2}[.)]\s+", "")
+    s = RxReplace(s, "[\s,;:/|\-\u2013\u2014(\[]+$", "")
+    s = RxReplace(s, "^(12\s*nc|p/?n|part\s*(no\.?|#))(?![a-z])\s*[:=]?\s*", "")
     s = RxReplace(s, "[(\[]?\s*(12\s*nc|p/?n|part\s*(no\.?|#))\s*[:=]?\s*$", "")
     s = RxReplace(s, "[\s,;:/|\-\u2013\u2014(\[]+$", "")
     CleanDesc = Trim(s)

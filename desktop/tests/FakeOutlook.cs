@@ -16,6 +16,21 @@ namespace DnRequest.Tests
         public readonly List<FakeMail> Drafts = new List<FakeMail>();
         public object Window;
         public Func<Exception> FailNext;
+        /// <summary>초안이 아닌 열린 창 (예: 사용자가 연 원본 메일)</summary>
+        public readonly List<object> OtherWindows = new List<object>();
+        /// <summary>Inspector.CurrentItem 이 같은 개체가 아니라 같은 내용의 다른 개체를 돌려주는 경우</summary>
+        public bool InspectorReturnsCopy;
+
+        /// <summary>열린 메일 창: 띄운 뒤 보내거나 닫지 않은 초안 + 그 밖의 창</summary>
+        public FakeInspectors Inspectors
+        {
+            get
+            {
+                var open = Drafts.Where(d => d.Displayed && !d.Closed)
+                    .Select(d => InspectorReturnsCopy ? (object)new FakeMail { Class = d.Class, Subject = d.Subject, IsDraft = true } : d);
+                return new FakeInspectors(open.Concat(OtherWindows).ToList());
+            }
+        }
 
         public FakeMail CreateItem(int type)
         {
@@ -26,6 +41,14 @@ namespace DnRequest.Tests
         }
 
         public object ActiveWindow() => Window;
+    }
+
+    public sealed class FakeInspectors
+    {
+        private readonly List<object> items;
+        public FakeInspectors(List<object> items) => this.items = items;
+        public int Count => items.Count;
+        public FakeInspectorWindow Item(int index) => new FakeInspectorWindow { CurrentItem = items[index - 1] }; // 1부터
     }
 
     public sealed class FakeSession
@@ -188,6 +211,10 @@ namespace DnRequest.Tests
         public readonly FakeRecipients Recipients = new FakeRecipients();
         public readonly FakeInspector GetInspector = new FakeInspector();
         public bool IsDraft, Displayed;
+        /// <summary>받은 메일·보낸 메일 = true, 보내지 않은 초안 = false</summary>
+        public bool Sent;
+        /// <summary>사용자가 초안 창을 보냈거나 닫음</summary>
+        public bool Closed;
         public int Saved;
 
         public void Display(bool modal)
@@ -283,6 +310,15 @@ namespace DnRequest.Tests
         public readonly List<string> Logs = new List<string>();
         public readonly List<string> SavedPhones = new List<string>();
         public readonly List<string> SavedDefaults = new List<string>();
+        /// <summary>알림 (작업을 막지 않는 풍선 도움말)</summary>
+        public readonly List<string> Notices = new List<string>();
+        /// <summary>입력 창이 떠 있는 동안 일어나는 일 (예: 새 메일이 옴)</summary>
+        public Action<AskRequest> DuringAsk;
+        /// <summary>
+        /// true: 확인할 때마다 그 전에 띄운 초안을 사용자가 이미 보냈다고 본다 (한 메일씩 끝내는 보통의 사용).
+        /// false: 초안 창을 직접 닫을 때까지 열려 있음
+        /// </summary>
+        public bool UserSendsDrafts = true;
         public int Recorded;
         public AppSettings Settings;
         public readonly MailWatcher Watcher;
@@ -321,10 +357,13 @@ namespace DnRequest.Tests
         public AskAnswer Ask(AskRequest request)
         {
             Asked.Add(request);
+            DuringAsk?.Invoke(request);
             return Answers.Count > 0 ? Answers.Dequeue() : new AskAnswer();
         }
 
         public void Info(string message) => Infos.Add(message);
+
+        public void Notify(string message) => Notices.Add(message);
 
         public bool Confirm(string message)
         {
@@ -351,6 +390,7 @@ namespace DnRequest.Tests
                 ReceivedTime = Now.AddMinutes(-minutesAgo),
                 EntryID = "id" + (++seq),
                 SenderName = "Hong, Gildong",
+                Sent = true,
                 Sender = new FakeAddressEntry { Smtp = "gildong.hong@example.com" },
             };
             edit?.Invoke(m);
@@ -361,7 +401,14 @@ namespace DnRequest.Tests
         public void Tick(double minutes = 0.2)
         {
             Now = Now.AddMinutes(minutes);
+            if (UserSendsDrafts) SendOpenDrafts();
             Watcher.Poll();
+        }
+
+        /// <summary>열려 있는 초안 창을 모두 보내거나 닫음</summary>
+        public void SendOpenDrafts()
+        {
+            foreach (var d in App.Drafts) d.Closed = true;
         }
     }
 }
